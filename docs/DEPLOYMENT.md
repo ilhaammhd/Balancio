@@ -55,16 +55,24 @@ docker compose up -d --build
 
 ---
 
-## 4. Split Cloud Deployment (Recommended)
+## 4. Deploy Directly from GitHub (`ilhaammhd/Balancio`)
 
-- **Frontend (Vercel)**:
-  - Root Directory: `frontend`
-  - Build Command: `npm run build`
-  - Environment Variables: `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`
-- **Backend (Render / Railway / Cloud Run)**:
-  - Root Directory: `backend`
-  - Dockerfile: `backend/Dockerfile` (or start command `uvicorn app.main:app --host 0.0.0.0 --port 8000`)
-  - Health Check Path: `/api/v1/health`
+> **Why not GitHub Pages alone?** GitHub Pages only hosts static HTML/JS files and cannot run Python FastAPI, PostgreSQL queries, Supabase JWT verification, or server-side LLM API calls without exposing secrets. Instead, GitHub hosts your code, runs CI checks (`.github/workflows/ci.yml`), publishes Docker images to GitHub Container Registry (`.github/workflows/docker-ghcr.yml`), and auto-deploys to Vercel + Render:
+
+- **Frontend on Vercel (Free Tier)**:
+  1. Go to https://vercel.com/new and import `ilhaammhd/Balancio`.
+  2. Set **Root Directory** to `frontend`.
+  3. Add Environment Variables:
+     - `NEXT_PUBLIC_API_URL` = your Render backend URL (e.g. `https://balancio-api.onrender.com`)
+     - `NEXT_PUBLIC_SUPABASE_URL` = your Supabase Project URL
+     - `NEXT_PUBLIC_SUPABASE_ANON_KEY` = your Supabase Anon Key
+  4. Click **Deploy**. Every push to `main` auto-deploys.
+
+- **Backend on Render (Free Tier via `render.yaml`)**:
+  1. Go to https://dashboard.render.com/blueprints and connect `ilhaammhd/Balancio`.
+  2. Render detects `render.yaml` (`backend/Dockerfile`, health check `/api/v1/health`).
+  3. Fill in the prompted secrets (`CORS_ORIGINS` set to your Vercel URL, `DATABASE_URL`, `SUPABASE_*`, and optional `LLM_API_KEY`).
+  4. Click **Apply**.
 
 ---
 
