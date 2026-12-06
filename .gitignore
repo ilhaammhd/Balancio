@@ -1,0 +1,42 @@
+# Dependencies
+node_modules/
+frontend/.next/
+frontend/out/
+frontend/dist/
+*.tsbuildinfo
+backend/.venv/
+backend/__pycache__/
+**/__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+frontend/.env.local
+backend/.env
+
+# Testing & Coverage
+.coverage
+htmlcov/
+playwright-report/
+test-results/
+frontend/playwright-report/
+frontend/test-results/
+
+# Local Database & Storage
+backend/data/
+*.db
+*.sqlite
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
+

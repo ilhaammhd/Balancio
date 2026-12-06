@@ -1,0 +1,343 @@
+"use client";
+
+import * as React from "react";
+import { Download, RotateCcw, Sparkles } from "lucide-react";
+import { useTheme } from "next-themes";
+import { useFinance } from "@/components/finance/finance-provider";
+import { AppShell } from "@/components/layout/app-shell";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { api } from "@/lib/api";
+import type { AIStatus } from "@/lib/types";
+
+const CURRENCIES = [
+  { code: "INR", symbol: "₹", label: "INR (₹) — Indian Rupee" },
+  { code: "USD", symbol: "$", label: "USD ($) — US Dollar" },
+  { code: "EUR", symbol: "€", label: "EUR (€) — Euro" },
+  { code: "GBP", symbol: "£", label: "GBP (£) — British Pound" },
+];
+
+export default function SettingsPage() {
+  const { dashboard, notifyDataMutated, setOnboardingOpen } = useFinance();
+  const { setTheme } = useTheme();
+  const profile = dashboard?.profile;
+
+  const [fullName, setFullName] = React.useState("");
+  const [currencyCode, setCurrencyCode] = React.useState("INR");
+  const [monthlyIncome, setMonthlyIncome] = React.useState("");
+  const [salaryDay, setSalaryDay] = React.useState("");
+  const [nextPayday, setNextPayday] = React.useState("");
+  const [startingBalance, setStartingBalance] = React.useState("0.00");
+  const [savingsTarget, setSavingsTarget] = React.useState("");
+  const [themePref, setThemePref] = React.useState<"dark" | "light" | "system">(
+    "dark",
+  );
+  const [aiStatus, setAiStatus] = React.useState<AIStatus | null>(null);
+  const [saving, setSaving] = React.useState(false);
+  const [savedNotice, setSavedNotice] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    void api.getAiStatus().then(setAiStatus).catch(() => {});
+  }, []);
+
+  React.useEffect(() => {
+    if (!profile) return;
+    setFullName(profile.full_name || "");
+    setCurrencyCode(profile.currency_code || "INR");
+    setMonthlyIncome(profile.monthly_income_expected || "");
+    setSalaryDay(profile.salary_day ? String(profile.salary_day) : "");
+    setNextPayday(profile.next_payday || "");
+    setStartingBalance(profile.starting_balance || "0.00");
+    setSavingsTarget(profile.monthly_savings_target || "");
+    setThemePref(profile.theme || "dark");
+  }, [profile]);
+
+  async function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setSavedNotice(null);
+    const chosenCurrency =
+      CURRENCIES.find((c) => c.code === currencyCode) || CURRENCIES[0];
+
+    try {
+      await api.updateProfile({
+        full_name: fullName.trim(),
+        currency_code: chosenCurrency.code,
+        currency_symbol: chosenCurrency.symbol,
+        monthly_income_expected: monthlyIncome || null,
+        salary_day: salaryDay ? Number.parseInt(salaryDay, 10) : null,
+        next_payday: nextPayday || null,
+        starting_balance: startingBalance || "0.00",
+        monthly_savings_target: savingsTarget || null,
+        theme: themePref,
+      });
+      setTheme(themePref);
+      notifyDataMutated();
+      setSavedNotice("Settings saved and financial calculations updated.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleToggleDemo() {
+    const next = !profile?.demo_mode_enabled;
+    await api.toggleDemoMode(next);
+    notifyDataMutated();
+  }
+
+  async function handleResetDemo() {
+    await api.resetDemoData();
+    notifyDataMutated();
+  }
+
+  return (
+    <AppShell>
+      <div className="space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight">Settings</h1>
+            <p className="text-xs text-muted-foreground">
+              Profile, currency, salary schedule, theme, AI status, and Demo Mode controls.
+            </p>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setOnboardingOpen(true)}
+          >
+            Re-run Guided Setup
+          </Button>
+        </div>
+
+        <div className="grid gap-6 lg:grid-cols-12">
+          <Card className="lg:col-span-7">
+            <CardHeader>
+              <CardTitle>Financial Profile &amp; Preferences</CardTitle>
+              <CardDescription>
+                Salary is never locked—update expected income or payday whenever it changes.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground">
+                      Name
+                    </label>
+                    <Input
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      placeholder="Your name"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground">
+                      Currency
+                    </label>
+                    <select
+                      value={currencyCode}
+                      onChange={(e) => setCurrencyCode(e.target.value)}
+                      className="flex h-9 w-full rounded-lg border border-input bg-background/80 px-3 text-xs"
+                    >
+                      {CURRENCIES.map((c) => (
+                        <option key={c.code} value={c.code}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground">
+                      Expected Monthly Salary
+                    </label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={monthlyIncome}
+                      onChange={(e) => setMonthlyIncome(e.target.value)}
+                      className="font-mono"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground">
+                      Salary Day (1–31)
+                    </label>
+                    <Input
+                      type="number"
+                      min="1"
+                      max="31"
+                      value={salaryDay}
+                      onChange={(e) => setSalaryDay(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground">
+                      Next Payday
+                    </label>
+                    <Input
+                      type="date"
+                      value={nextPayday}
+                      onChange={(e) => setNextPayday(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground">
+                      Starting Balance
+                    </label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      value={startingBalance}
+                      onChange={(e) => setStartingBalance(e.target.value)}
+                      className="font-mono"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground">
+                      Monthly Savings Target
+                    </label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={savingsTarget}
+                      onChange={(e) => setSavingsTarget(e.target.value)}
+                      className="font-mono"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground">
+                      Theme
+                    </label>
+                    <select
+                      value={themePref}
+                      onChange={(e) =>
+                        setThemePref(
+                          e.target.value as "dark" | "light" | "system",
+                        )
+                      }
+                      className="flex h-9 w-full rounded-lg border border-input bg-background/80 px-3 text-xs"
+                    >
+                      <option value="dark">Dark (Default)</option>
+                      <option value="light">Light</option>
+                      <option value="system">System</option>
+                    </select>
+                  </div>
+                </div>
+
+                {savedNotice && (
+                  <p className="rounded-xl border border-primary/40 bg-primary/15 px-3 py-2 text-xs text-primary">
+                    {savedNotice}
+                  </p>
+                )}
+
+                <Button type="submit" disabled={saving}>
+                  {saving ? "Saving..." : "Save Settings"}
+                </Button>
+              </form>
+            </CardContent>
+          </Card>
+
+          <div className="space-y-6 lg:col-span-5">
+            {/* AI Configuration */}
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-sm">
+                  <Sparkles className="h-4 w-4 text-highlight" />
+                  <span>AI Accountant Configuration</span>
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">Status</span>
+                  <Badge
+                    variant={aiStatus?.llm_configured ? "default" : "outline"}
+                  >
+                    {aiStatus?.llm_configured
+                      ? "LLM Connected"
+                      : "Deterministic Fallback"}
+                  </Badge>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">Provider / Model</span>
+                  <span className="font-mono">
+                    {aiStatus
+                      ? `${aiStatus.provider} / ${aiStatus.model}`
+                      : "—"}
+                  </span>
+                </div>
+                <p className="rounded-md border border-border bg-background/50 p-2.5 text-[11px] leading-relaxed text-muted-foreground">
+                  {aiStatus?.message ||
+                    "Configure LLM_API_KEY in backend .env to enable external LLM reasoning. API keys stay strictly on the server."}
+                </p>
+              </CardContent>
+            </Card>
+
+            {/* Demo Mode & Data Export */}
+            <Card>
+              <CardHeader>
+                <CardTitle>Demo Mode &amp; Data Export</CardTitle>
+                <CardDescription>
+                  Demo records are isolated from your real ledger via is_demo.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    variant={
+                      profile?.demo_mode_enabled ? "destructive" : "outline"
+                    }
+                    size="sm"
+                    onClick={() => void handleToggleDemo()}
+                  >
+                    {profile?.demo_mode_enabled
+                      ? "Disable Demo Mode"
+                      : "Enable Demo Mode (Sample INR)"}
+                  </Button>
+                  {profile?.demo_mode_enabled && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="gap-1.5"
+                      onClick={() => void handleResetDemo()}
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      Reset Demo
+                    </Button>
+                  )}
+                </div>
+
+                <div className="border-t border-border pt-3">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="gap-1.5"
+                    onClick={() => void api.downloadCsv()}
+                  >
+                    <Download className="h-3.5 w-3.5 text-highlight" />
+                    Download Complete Ledger CSV
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+        </div>
+      </div>
+    </AppShell>
+  );
+}

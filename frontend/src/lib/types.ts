@@ -1,0 +1,231 @@
+export interface Profile {
+  id: string;
+  full_name: string;
+  currency_code: string;
+  currency_symbol: string;
+  monthly_income_expected: string | null;
+  salary_day: number | null;
+  next_payday: string | null;
+  starting_balance: string;
+  starting_balance_as_of: string | null;
+  monthly_savings_target: string | null;
+  theme: "dark" | "light" | "system";
+  onboarding_completed: boolean;
+  demo_mode_enabled: boolean;
+}
+
+export interface Category {
+  id: string;
+  name: string;
+  kind: "expense" | "income" | "both";
+  color: string | null;
+  icon: string | null;
+  is_default: boolean;
+}
+
+export interface Transaction {
+  id: string;
+  type: "income" | "expense" | "deduction";
+  amount: string;
+  currency_code: string;
+  category_id: string | null;
+  category_name: string;
+  occurred_on: string;
+  merchant: string | null;
+  notes: string | null;
+  source: string;
+  is_demo: boolean;
+  created_at: string;
+}
+
+export interface IncomeRecord {
+  id: string;
+  source_name: string;
+  expected_amount: string | null;
+  amount: string;
+  currency_code: string;
+  received_date: string;
+  status: string;
+  is_recurring_salary: boolean;
+  transaction_id: string | null;
+  notes: string | null;
+  is_demo: boolean;
+}
+
+export interface Budget {
+  id: string;
+  category_name: string;
+  period_month: string;
+  limit_amount: string;
+  currency_code: string;
+  alert_threshold_pct: string;
+  notes: string | null;
+  is_demo: boolean;
+}
+
+export interface Commitment {
+  id: string;
+  title: string;
+  amount: string;
+  currency_code: string;
+  category_name: string;
+  due_day: number;
+  next_due_date: string;
+  frequency: "monthly" | "weekly" | "quarterly" | "yearly" | "one_time";
+  status: "upcoming" | "paid" | "paused";
+  last_paid_date: string | null;
+  last_transaction_id: string | null;
+  reserve_in_safe_spend: boolean;
+  notes: string | null;
+  is_demo: boolean;
+}
+
+export interface SavingsGoal {
+  id: string;
+  name: string;
+  target_amount: string;
+  current_amount: string;
+  currency_code: string;
+  target_date: string | null;
+  monthly_contribution_target: string | null;
+  is_protected: boolean;
+  status: "active" | "completed" | "paused";
+  progress_pct: string;
+  notes: string | null;
+  is_demo: boolean;
+}
+
+export interface SavingsContribution {
+  id: string;
+  goal_id: string;
+  amount: string;
+  contributed_on: string;
+  allocation_type: "reserve" | "external_transfer";
+  transaction_id: string | null;
+  notes: string | null;
+  is_demo: boolean;
+}
+
+export interface CategorySpendItem {
+  category_name: string;
+  amount: string;
+  share_pct: string;
+}
+
+export interface BudgetStatusItem {
+  budget_id: string;
+  category_name: string;
+  limit_amount: string;
+  spent_amount: string;
+  remaining_amount: string;
+  utilization_pct: string;
+  alert_threshold_pct: string;
+  status: "ok" | "warning" | "exceeded";
+}
+
+export interface AccountantInsight {
+  level: "positive" | "info" | "warning" | "critical";
+  title: string;
+  detail: string;
+}
+
+export interface FinancialSnapshot {
+  as_of_date: string;
+  period_month: string;
+  currency_code: string;
+  currency_symbol: string;
+  starting_balance: string;
+  recorded_balance: string;
+  available_balance: string;
+  monthly_income: string;
+  total_expenses: string;
+  monthly_deductions: string;
+  today_spending: string;
+  average_monthly_spending: string;
+  active_spending_months: number;
+  monthly_net_savings: string;
+  weekly_expenses: string;
+  reserved_commitments: string;
+  protected_savings_reserved: string;
+  total_savings_accumulated: string;
+  savings_target_total: string;
+  monthly_savings_contributed: string;
+  discretionary_remaining: string;
+  effective_payday: string;
+  days_until_payday: number;
+  payday_overdue: boolean;
+  daily_safe_to_spend: string;
+  is_deficit: boolean;
+  will_last_until_payday: boolean;
+  savings_rate_pct: string;
+  monthly_budget_limit_total: string;
+  monthly_budget_spent_total: string;
+  category_breakdown: CategorySpendItem[];
+  budget_statuses: BudgetStatusItem[];
+  insights: AccountantInsight[];
+  balance_sparkline: { date: string; balance: number }[];
+  monthly_cashflow_series: { month: string; income: number; expenses: number }[];
+}
+
+export interface DashboardData {
+  profile: Profile;
+  snapshot: FinancialSnapshot;
+  recent_transactions: Transaction[];
+  upcoming_commitments: Commitment[];
+  savings_goals: SavingsGoal[];
+  has_real_records: boolean;
+  ai_configured: boolean;
+}
+
+export interface MonthlyReportPoint {
+  month: string;
+  income: string;
+  expenses: string;
+  savings: string;
+  savings_rate_pct: string;
+}
+
+export interface ReportsData {
+  currency_code: string;
+  currency_symbol: string;
+  monthly_series: MonthlyReportPoint[];
+  category_breakdown: CategorySpendItem[];
+  total_income: string;
+  total_expenses: string;
+  total_savings: string;
+  average_savings_rate_pct: string;
+}
+
+export interface AIStatus {
+  llm_configured: boolean;
+  provider: string;
+  model: string;
+  mode: "llm_tool_calling" | "deterministic_fallback";
+  message: string;
+}
+
+export interface PendingActionPayload {
+  action_type: "add_transaction" | "create_savings_goal";
+  summary: string;
+  data: Record<string, unknown>;
+}
+
+export interface AIMessage {
+  id: string;
+  conversation_id: string;
+  role: "user" | "assistant" | "tool";
+  content: string;
+  tool_name: string | null;
+  tool_result: Record<string, unknown> | null;
+  requires_confirmation: boolean;
+  confirmation_status: "pending" | "confirmed" | "rejected" | null;
+  pending_action: PendingActionPayload | null;
+  created_at: string;
+}
+
+export interface AIConversation {
+  id: string;
+  title: string;
+  updated_at: string;
+}
+

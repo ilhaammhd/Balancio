@@ -1,0 +1,892 @@
+from __future__ import annotations
+
+import json
+import re
+from datetime import date, timedelta
+from decimal import Decimal
+from typing import Any, Literal, Optional
+
+import httpx
+from pydantic import BaseModel, Field, ValidationError
+
+from app.core.config import Settings
+from app.repositories.base import FinanceRepository
+from app.schemas.finance import (
+    AIChatResponse,
+    AIMessageOut,
+    AIStatusResponse,
+    FinancialSnapshot,
+    ProfileOut,
+    SavingsGoalCreate,
+    TransactionCreate,
+)
+from app.services.financial_engine import (
+    calculate_financial_snapshot,
+    evaluate_affordability,
+    q2,
+)
+
+
+# ---------------------------------------------------------------------------
+# Pydantic Tool Argument Schemas
+# ---------------------------------------------------------------------------
+
+
+class AffordabilityArgs(BaseModel):
+    amount: Decimal = Field(gt=0)
+
+
+class AnalyzeSpendingArgs(BaseModel):
+    period: Literal["this_week", "this_month"] = "this_month"
+
+
+class AddTransactionToolArgs(BaseModel):
+    type: Literal["income", "expense", "deduction"]
+    amount: Decimal = Field(gt=0)
+    category_name: str = Field(min_length=1, max_length=60)
+    occurred_on: date = Field(default_factory=date.today)
+    merchant: Optional[str] = Field(default=None, max_length=120)
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+
+class CreateSavingsGoalToolArgs(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    target_amount: Decimal = Field(gt=0)
+    target_date: Optional[date] = None
+    monthly_contribution_target: Optional[Decimal] = Field(default=None, ge=0)
+
+
+# ---------------------------------------------------------------------------
+# Helpers & Tool Execution
+# ---------------------------------------------------------------------------
+
+
+def _effective_profile(profile: ProfileOut) -> ProfileOut:
+    """Apply clean demo defaults when demo_mode_enabled is True without altering stored real profile."""
+    if not profile.demo_mode_enabled:
+        return profile
+    today = date.today()
+    ny = today.year + (1 if today.month == 12 else 0)
+    nm = 1 if today.month == 12 else today.month + 1
+    return profile.model_copy(
+        update={
+            "full_name": profile.full_name or "Amit",
+            "currency_code": "INR",
+            "currency_symbol": "₹",
+            "monthly_income_expected": profile.monthly_income_expected or Decimal("52000.00"),
+            "salary_day": profile.salary_day or 1,
+            "next_payday": profile.next_payday or date(ny, nm, 1),
+            "monthly_savings_target": profile.monthly_savings_target or Decimal("10000.00"),
+        }
+    )
+
+
+def _compute_snapshot(
+    repo: FinanceRepository,
+    user_id: str,
+    active_month: Optional[str] = None,
+) -> tuple[ProfileOut, FinancialSnapshot]:
+    raw_profile = repo.get_or_create_profile(user_id)
+    profile = _effective_profile(raw_profile)
+    is_demo = raw_profile.demo_mode_enabled
+    snapshot = calculate_financial_snapshot(
+        profile=profile,
+        transactions=repo.list_transactions(user_id, is_demo=is_demo),
+        commitments=repo.list_commitments(user_id, is_demo=is_demo),
+        budgets=repo.list_budgets(user_id, is_demo=is_demo),
+        savings_goals=repo.list_savings_goals(user_id, is_demo=is_demo),
+        savings_contributions=repo.list_savings_contributions(user_id, is_demo=is_demo),
+        as_of_date=date.today(),
+        period_month_str=active_month,
+    )
+    return profile, snapshot
+
+
+def get_ai_status(settings: Settings) -> AIStatusResponse:
+    if settings.is_ai_configured:
+        return AIStatusResponse(
+            llm_configured=True,
+            provider=settings.llm_provider,
+            model=settings.llm_model,
+            mode="llm_tool_calling",
+            message=f"Connected to {settings.llm_provider} ({settings.llm_model}) with validated financial tools.",
+        )
+    return AIStatusResponse(
+        llm_configured=False,
+        provider=settings.llm_provider,
+        model=settings.llm_model,
+        mode="deterministic_fallback",
+        message=(
+            "LLM_API_KEY is not configured. Running in Deterministic Tool Mode—"
+            "core financial questions and transaction entry work via the Financial Engine. "
+            "Add LLM_API_KEY in .env to enable full natural-language LLM reasoning."
+        ),
+    )
+
+
+def _execute_read_tool(
+    tool_name: str,
+    args: dict[str, Any],
+    repo: FinanceRepository,
+    user_id: str,
+    active_month: Optional[str],
+) -> dict[str, Any]:
+    profile, snap = _compute_snapshot(repo, user_id, active_month)
+    is_demo = profile.demo_mode_enabled
+    sym = snap.currency_symbol
+
+    if tool_name == "get_financial_summary":
+        return {
+            "currency": snap.currency_code,
+            "symbol": sym,
+            "available_balance": str(snap.available_balance),
+            "monthly_income": str(snap.monthly_income),
+            "total_expenses": str(snap.total_expenses),
+            "monthly_deductions": str(snap.monthly_deductions),
+            "today_spending": str(snap.today_spending),
+            "average_monthly_spending": str(snap.average_monthly_spending),
+            "active_spending_months": snap.active_spending_months,
+            "monthly_net_savings": str(snap.monthly_net_savings),
+            "reserved_commitments": str(snap.reserved_commitments),
+            "protected_savings_reserved": str(snap.protected_savings_reserved),
+            "discretionary_remaining": str(snap.discretionary_remaining),
+            "daily_safe_to_spend": str(snap.daily_safe_to_spend),
+            "days_until_payday": snap.days_until_payday,
+            "effective_payday": snap.effective_payday.isoformat(),
+            "is_deficit": snap.is_deficit,
+            "will_last_until_payday": snap.will_last_until_payday,
+        }
+
+    if tool_name == "calculate_safe_spending":
+        return {
+            "symbol": sym,
+            "recorded_balance": str(snap.recorded_balance),
+            "reserved_commitments": str(snap.reserved_commitments),
+            "protected_savings_reserved": str(snap.protected_savings_reserved),
+            "discretionary_remaining": str(snap.discretionary_remaining),
+            "days_until_payday": snap.days_until_payday,
+            "effective_payday": snap.effective_payday.isoformat(),
+            "daily_safe_to_spend": str(snap.daily_safe_to_spend),
+            "will_last_until_payday": snap.will_last_until_payday,
+            "is_deficit": snap.is_deficit,
+        }
+
+    if tool_name == "check_affordability":
+        parsed = AffordabilityArgs(**args)
+        return evaluate_affordability(snap, parsed.amount)
+
+    if tool_name == "get_budget_status":
+        return {
+            "period_month": snap.period_month,
+            "symbol": sym,
+            "total_budget_limit": str(snap.monthly_budget_limit_total),
+            "total_budget_spent": str(snap.monthly_budget_spent_total),
+            "budgets": [
+                {
+                    "category": b.category_name,
+                    "limit": str(b.limit_amount),
+                    "spent": str(b.spent_amount),
+                    "remaining": str(b.remaining_amount),
+                    "utilization_pct": str(b.utilization_pct),
+                    "status": b.status,
+                }
+                for b in snap.budget_statuses
+            ],
+        }
+
+    if tool_name == "analyze_spending":
+        parsed = AnalyzeSpendingArgs(**args)
+        txs = repo.list_transactions(user_id, is_demo=is_demo)
+        today = date.today()
+        if parsed.period == "this_week":
+            week_start = today - timedelta(days=6)
+            filtered = [
+                t
+                for t in txs
+                if t.type in ("expense", "deduction") and week_start <= t.occurred_on <= today
+            ]
+            cats: dict[str, Decimal] = {}
+            for t in filtered:
+                cats[t.category_name] = q2(cats.get(t.category_name, Decimal("0.00")) + t.amount)
+            return {
+                "period": "this_week",
+                "symbol": sym,
+                "total_spent": str(snap.weekly_expenses),
+                "transaction_count": len(filtered),
+                "top_categories": [
+                    {"category": k, "amount": str(v)}
+                    for k, v in sorted(cats.items(), key=lambda x: x[1], reverse=True)
+                ],
+            }
+        return {
+            "period": snap.period_month,
+            "symbol": sym,
+            "total_spent": str(snap.total_expenses),
+            "category_breakdown": [
+                {
+                    "category": c.category_name,
+                    "amount": str(c.amount),
+                    "share_pct": str(c.share_pct),
+                }
+                for c in snap.category_breakdown
+            ],
+        }
+
+    if tool_name == "list_upcoming_commitments":
+        commitments = [c for c in repo.list_commitments(user_id, is_demo=is_demo) if c.status == "upcoming"]
+        return {
+            "symbol": sym,
+            "total_reserved": str(snap.reserved_commitments),
+            "commitments": [
+                {
+                    "title": c.title,
+                    "amount": str(c.amount),
+                    "due_date": c.next_due_date.isoformat(),
+                    "reserve_in_safe_spend": c.reserve_in_safe_spend,
+                }
+                for c in commitments
+            ],
+        }
+
+    if tool_name == "plan_salary_allocation":
+        salary_base = snap.monthly_income if snap.monthly_income > 0 else q2(profile.monthly_income_expected)
+        savings_target = q2(profile.monthly_savings_target) or q2(salary_base * Decimal("0.20"))
+        commitments_total = snap.reserved_commitments
+        remaining_for_living = q2(salary_base - commitments_total - savings_target)
+        daily_target = (
+            q2(remaining_for_living / Decimal(snap.days_until_payday))
+            if remaining_for_living > 0
+            else Decimal("0.00")
+        )
+        return {
+            "symbol": sym,
+            "salary_basis": str(salary_base),
+            "upcoming_commitments": str(commitments_total),
+            "recommended_savings": str(savings_target),
+            "discretionary_budget": str(remaining_for_living),
+            "suggested_daily_limit": str(daily_target),
+            "days_until_payday": snap.days_until_payday,
+        }
+
+    raise ValueError(f"Unknown read tool: {tool_name}")
+
+
+# ---------------------------------------------------------------------------
+# Deterministic Fallback Interpreter (when LLM_API_KEY is not set)
+# ---------------------------------------------------------------------------
+
+
+def _infer_category_from_text(text: str) -> str:
+    lower = text.lower()
+    mapping = [
+        (("food", "lunch", "dinner", "breakfast", "zomato", "swiggy", "restaurant", "coffee", "snack", "groceries"), "Food"),
+        (("travel", "uber", "ola", "metro", "cab", "auto", "fuel", "petrol", "bus", "train", "flight"), "Travel"),
+        (("shopping", "amazon", "flipkart", "clothes", "shoes"), "Shopping"),
+        (("rent", "house rent", "lease"), "Rent"),
+        (("bill", "electricity", "water", "gas", "wifi", "internet", "recharge", "utility"), "Bills"),
+        (("doctor", "medicine", "pharmacy", "hospital", "health", "healthcare", "clinic"), "Healthcare"),
+        (("subscription", "netflix", "spotify", "prime", "youtube", "icloud"), "Subscriptions"),
+        (("loan", "emi", "repayment", "installment"), "Loan Repayment"),
+        (("bank", "charge", "fee", "deduction", "tax", "tds", "gst"), "Bank Charges"),
+        (("salary", "payroll", "stipend", "bonus"), "Salary"),
+    ]
+    for keywords, category in mapping:
+        if any(k in lower for k in keywords):
+            return category
+    return "Other"
+
+
+def _extract_amount(text: str) -> Optional[Decimal]:
+    match = re.search(r"(?:₹|rs\.?|inr)?\s*(\d[\d,]*(?:\.\d{1,2})?)", text, flags=re.IGNORECASE)
+    if not match:
+        return None
+    raw = match.group(1).replace(",", "")
+    try:
+        val = q2(raw)
+        return val if val > Decimal("0.00") else None
+    except Exception:
+        return None
+
+
+def _run_deterministic_fallback(
+    message: str,
+    repo: FinanceRepository,
+    user_id: str,
+    active_month: Optional[str],
+    settings: Settings,
+) -> tuple[str, Optional[str], Optional[dict], bool, Optional[dict]]:
+    """
+    Route core user queries strictly through Pydantic-validated backend tools
+    when no LLM API key is configured. Never fabricates balances.
+    """
+    text = message.strip()
+    lower = text.lower()
+    profile, snap = _compute_snapshot(repo, user_id, active_month)
+    sym = snap.currency_symbol
+
+    # 1. Record / add transaction intent
+    if any(k in lower for k in ("record", "add expense", "spent", "log expense", "add income", "received")):
+        if "salary" in lower and ("allocate" in lower or "help me" in lower or "plan" in lower):
+            res = _execute_read_tool("plan_salary_allocation", {}, repo, user_id, active_month)
+            reply = (
+                f"Here is a grounded salary allocation plan based on your ledger (basis {sym}{Decimal(res['salary_basis']):,.2f}):\n"
+                f"1. **Upcoming Commitments**: Reserve {sym}{Decimal(res['upcoming_commitments']):,.2f}\n"
+                f"2. **Protected Savings**: Allocate {sym}{Decimal(res['recommended_savings']):,.2f}\n"
+                f"3. **Living & Discretionary Pool**: {sym}{Decimal(res['discretionary_budget']):,.2f} "
+                f"(~{sym}{Decimal(res['suggested_daily_limit']):,.2f}/day across {res['days_until_payday']} day(s) until payday)."
+            )
+            return reply, "plan_salary_allocation", res, False, None
+
+        amount = _extract_amount(text)
+        tx_type: Literal["income", "expense", "deduction"] = (
+            "income"
+            if any(w in lower for w in ("income", "salary", "received", "earned", "credited"))
+            else "deduction"
+            if any(w in lower for w in ("deduction", "deducted", "bank charge", "emi", "tax", "tds"))
+            else "expense"
+        )
+        if amount is None:
+            return (
+                "I can prepare that transaction for you, but I need an exact positive amount (for example: 'Record an expense of ₹250 for food').",
+                None,
+                None,
+                False,
+                None,
+            )
+
+        category = _infer_category_from_text(text)
+        if tx_type == "income" and category == "Other":
+            category = "Other Income"
+
+        validated = AddTransactionToolArgs(
+            type=tx_type,
+            amount=amount,
+            category_name=category,
+            occurred_on=date.today(),
+            notes=text[:200],
+        )
+        pending = {
+            "action_type": "add_transaction",
+            "summary": f"Record {validated.type} of {sym}{validated.amount:,.2f} under {validated.category_name} on {validated.occurred_on.isoformat()}",
+            "data": {
+                "type": validated.type,
+                "amount": str(validated.amount),
+                "category_name": validated.category_name,
+                "occurred_on": validated.occurred_on.isoformat(),
+                "merchant": validated.merchant,
+                "notes": validated.notes,
+            },
+        }
+        reply = (
+            f"Please confirm before I write to your ledger:\n"
+            f"- **Type**: {validated.type.title()}\n"
+            f"- **Amount**: {sym}{validated.amount:,.2f}\n"
+            f"- **Category**: {validated.category_name}\n"
+            f"- **Date**: {validated.occurred_on.isoformat()}\n\n"
+            f"Click **Confirm & Record** below to save it and recalculate your daily safe spend."
+        )
+        return reply, "add_transaction", {"pending": True}, True, pending
+
+    # 2. Affordability check ("Can I afford ₹2,000?")
+    if "afford" in lower or ("buy" in lower and _extract_amount(text) is not None):
+        amt = _extract_amount(text)
+        if amt is None:
+            return (
+                "Tell me the purchase amount (e.g., 'Can I afford ₹2,000?') and I will test it against your discretionary funds.",
+                None,
+                None,
+                False,
+                None,
+            )
+        res = _execute_read_tool("check_affordability", {"amount": str(amt)}, repo, user_id, active_month)
+        return res["verdict"], "check_affordability", res, False, None
+
+    # 3. Today's spending ("How much did I spend today?")
+    if ("spend today" in lower or "spent today" in lower or "today's spending" in lower) and "can i spend today" not in lower:
+        res = _execute_read_tool("get_financial_summary", {}, repo, user_id, active_month)
+        reply = (
+            f"Today's total recorded spending (expenses & deductions) is **{sym}{snap.today_spending:,.2f}**. "
+            f"Your remaining daily safe-spending allowance is **{sym}{snap.daily_safe_to_spend:,.2f}/day**."
+        )
+        return reply, "get_financial_summary", res, False, None
+
+    # 3b. Average monthly spending ("What is my average monthly spending?")
+    if "average" in lower and ("monthly" in lower or "spend" in lower or "spending" in lower):
+        res = _execute_read_tool("get_financial_summary", {}, repo, user_id, active_month)
+        if snap.active_spending_months == 0:
+            reply = "You don't have any recorded expenses yet, so your average monthly spending is **₹0.00**."
+        else:
+            reply = (
+                f"Your average monthly spending is **{sym}{snap.average_monthly_spending:,.2f}** "
+                f"across **{snap.active_spending_months}** active month(s) of recorded expenses. "
+                f"This month ({snap.period_month}), you have spent **{sym}{snap.total_expenses:,.2f}**."
+            )
+        return reply, "get_financial_summary", res, False, None
+
+    # 3c. Daily safe spend ("How much can I spend today?")
+    if "spend today" in lower or "safe spend" in lower or "daily" in lower or "allowance" in lower:
+        res = _execute_read_tool("calculate_safe_spending", {}, repo, user_id, active_month)
+        if snap.is_deficit:
+            reply = (
+                f"Your daily safe-spending allowance is **{sym}0.00/day** right now because reserved commitments "
+                f"({sym}{snap.reserved_commitments:,.2f}) and protected savings ({sym}{snap.protected_savings_reserved:,.2f}) "
+                f"exceed your recorded balance ({sym}{snap.recorded_balance:,.2f}) by {sym}{abs(snap.discretionary_remaining):,.2f}."
+            )
+        else:
+            reply = (
+                f"You can safely spend up to **{sym}{snap.daily_safe_to_spend:,.2f} today** without touching your upcoming "
+                f"commitments ({sym}{snap.reserved_commitments:,.2f}) or protected savings ({sym}{snap.protected_savings_reserved:,.2f}). "
+                f"You have **{sym}{snap.discretionary_remaining:,.2f}** in discretionary funds across **{snap.days_until_payday} day(s)** "
+                f"until payday ({snap.effective_payday.strftime('%d %b %Y')})."
+            )
+        return reply, "calculate_safe_spending", res, False, None
+
+    # 4. Will money last until payday?
+    if "last" in lower or "payday" in lower or "run out" in lower:
+        res = _execute_read_tool("calculate_safe_spending", {}, repo, user_id, active_month)
+        if snap.is_deficit:
+            reply = (
+                f"Warning: At your current balance of {sym}{snap.recorded_balance:,.2f}, your upcoming commitments "
+                f"({sym}{snap.reserved_commitments:,.2f}) and protected savings ({sym}{snap.protected_savings_reserved:,.2f}) "
+                f"leave a shortfall of {sym}{abs(snap.discretionary_remaining):,.2f} before {snap.effective_payday.strftime('%d %b %Y')}."
+            )
+        else:
+            status_txt = "on track to last until payday" if snap.will_last_until_payday else "tight relative to your recent spending pace"
+            reply = (
+                f"Your discretionary buffer is **{status_txt}**. After reserving {sym}{snap.reserved_commitments:,.2f} "
+                f"for commitments and {sym}{snap.protected_savings_reserved:,.2f} for protected savings, you have "
+                f"**{sym}{snap.discretionary_remaining:,.2f}** left ({sym}{snap.daily_safe_to_spend:,.2f}/day for {snap.days_until_payday} day(s))."
+            )
+        return reply, "calculate_safe_spending", res, False, None
+
+    # 5. Weekly spending
+    if "this week" in lower or "weekly" in lower:
+        res = _execute_read_tool("analyze_spending", {"period": "this_week"}, repo, user_id, active_month)
+        top = res["top_categories"][:3]
+        breakdown = ", ".join(f"{c['category']}: {sym}{Decimal(c['amount']):,.2f}" for c in top) if top else "no recorded expenses"
+        reply = (
+            f"Over the last 7 days, you spent **{sym}{snap.weekly_expenses:,.2f}** across "
+            f"{res['transaction_count']} transaction(s) ({breakdown})."
+        )
+        return reply, "analyze_spending", res, False, None
+
+    # 6. Where am I spending most / spending breakdown
+    if "where" in lower or "most" in lower or "spending" in lower or "category" in lower or "insights" in lower:
+        res = _execute_read_tool("analyze_spending", {"period": "this_month"}, repo, user_id, active_month)
+        if not snap.category_breakdown:
+            reply = f"No expenses are recorded yet for {snap.period_month}."
+        else:
+            top = snap.category_breakdown[0]
+            lines = [
+                f"- **{c.category_name}**: {sym}{c.amount:,.2f} ({c.share_pct}%)"
+                for c in snap.category_breakdown[:5]
+            ]
+            reply = (
+                f"Your highest spending category in **{snap.period_month}** is **{top.category_name}** "
+                f"at **{sym}{top.amount:,.2f}** ({top.share_pct}% of your {sym}{snap.total_expenses:,.2f} total):\n"
+                + "\n".join(lines)
+            )
+        return reply, "analyze_spending", res, False, None
+
+    # 7. Budgets
+    if "budget" in lower:
+        res = _execute_read_tool("get_budget_status", {}, repo, user_id, active_month)
+        if not snap.budget_statuses:
+            reply = f"No category budgets are set for {snap.period_month}. Visit **Budget Manager** to set monthly limits."
+        else:
+            lines = [
+                f"- **{b.category_name}**: {sym}{b.spent_amount:,.2f} / {sym}{b.limit_amount:,.2f} ({b.utilization_pct}% — {b.status.upper()})"
+                for b in snap.budget_statuses
+            ]
+            reply = f"Budget status for **{snap.period_month}**:\n" + "\n".join(lines)
+        return reply, "get_budget_status", res, False, None
+
+    # 8. Commitments / upcoming bills
+    if "commitment" in lower or "bill" in lower or "upcoming" in lower or "due" in lower:
+        res = _execute_read_tool("list_upcoming_commitments", {}, repo, user_id, active_month)
+        items = res["commitments"]
+        if not items:
+            reply = "You have no upcoming unpaid commitments recorded."
+        else:
+            lines = [f"- **{c['title']}**: {sym}{Decimal(c['amount']):,.2f} due {c['due_date']}" for c in items]
+            reply = f"Upcoming commitments totaling **{sym}{snap.reserved_commitments:,.2f}**:\n" + "\n".join(lines)
+        return reply, "list_upcoming_commitments", res, False, None
+
+    # 9. Savings recommendation ("How much can I save this month?")
+    if "save" in lower or "saving" in lower:
+        res = _execute_read_tool("get_financial_summary", {}, repo, user_id, active_month)
+        net = snap.monthly_net_savings
+        if net > Decimal("0.00"):
+            reply = (
+                f"In **{snap.period_month}**, your net monthly savings capacity (Income {sym}{snap.monthly_income:,.2f} "
+                f"- Expenses {sym}{snap.total_expenses:,.2f}) is **{sym}{net:,.2f}**. "
+                f"After reserving upcoming commitments ({sym}{snap.reserved_commitments:,.2f}), your remaining "
+                f"discretionary balance is **{sym}{snap.discretionary_remaining:,.2f}**."
+            )
+        else:
+            reply = (
+                f"In **{snap.period_month}**, expenses ({sym}{snap.total_expenses:,.2f}) currently exceed or match "
+                f"monthly income ({sym}{snap.monthly_income:,.2f}), so net monthly savings is **{sym}{net:,.2f}**. "
+                f"Your recorded available balance is **{sym}{snap.available_balance:,.2f}**."
+            )
+        return reply, "get_financial_summary", res, False, None
+
+    # 10. Balance / "How much money is left?" / general summary
+    if any(k in lower for k in ("how much", "left", "balance", "money do i have", "summary", "snapshot", "status")):
+        res = _execute_read_tool("get_financial_summary", {}, repo, user_id, active_month)
+        reply = (
+            f"Here is your live ledger summary for **{snap.period_month}**:\n"
+            f"- **Total Available Balance**: {sym}{snap.recorded_balance:,.2f}\n"
+            f"- **Today's Spending**: {sym}{snap.today_spending:,.2f}\n"
+            f"- **Monthly Spending**: {sym}{snap.total_expenses:,.2f}\n"
+            f"- **Reserved Commitments & Protected Savings**: {sym}{(snap.reserved_commitments + snap.protected_savings_reserved):,.2f}\n"
+            f"- **Discretionary Left**: {sym}{snap.discretionary_remaining:,.2f}\n"
+            f"- **Daily Safe-to-Spend**: {sym}{snap.daily_safe_to_spend:,.2f}/day ({snap.days_until_payday} day(s) to payday)"
+        )
+        return reply, "get_financial_summary", res, False, None
+
+    # Graceful setup guidance for open-ended queries when LLM_API_KEY is unset
+    res = _execute_read_tool("get_financial_summary", {}, repo, user_id, active_month)
+    reply = (
+        f"I am running in **Deterministic Tool Mode** because `LLM_API_KEY` is not configured in `.env`. "
+        f"Your current recorded balance is **{sym}{snap.recorded_balance:,.2f}** and daily safe spend is **{sym}{snap.daily_safe_to_spend:,.2f}/day**.\n\n"
+        f"You can ask me specific questions like:\n"
+        f"- *How much can I spend today?*\n"
+        f"- *Can I afford ₹2,000?*\n"
+        f"- *Where is my money going?*\n"
+        f"- *Will my money last until payday?*\n"
+        f"- *Record an expense of ₹250 for food*\n\n"
+        f"To enable open-ended conversational reasoning, add `LLM_API_KEY` (and `LLM_PROVIDER` / `LLM_MODEL`) to `.env`."
+    )
+    return reply, "get_financial_summary", res, False, None
+
+
+# ---------------------------------------------------------------------------
+# OpenAI / Compatible LLM Tool-Calling Loop (when LLM_API_KEY is configured)
+# ---------------------------------------------------------------------------
+
+
+OPENAI_TOOL_DEFINITIONS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "get_financial_summary",
+            "description": "Get exact recorded balance, income, expenses, reserved commitments, protected savings, discretionary funds, and daily safe spend.",
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "calculate_safe_spending",
+            "description": "Calculate discretionary remaining money, payday countdown, and daily safe-spending allowance.",
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "check_affordability",
+            "description": "Evaluate whether the user can afford a purchase amount before payday.",
+            "parameters": {
+                "type": "object",
+                "properties": {"amount": {"type": "number", "description": "Purchase amount > 0"}},
+                "required": ["amount"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_budget_status",
+            "description": "Get monthly category budget limits, spent amounts, remaining amounts, and overspending warnings.",
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "analyze_spending",
+            "description": "Analyze expenses by category for this_week or this_month.",
+            "parameters": {
+                "type": "object",
+                "properties": {"period": {"type": "string", "enum": ["this_week", "this_month"]}},
+                "required": ["period"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_upcoming_commitments",
+            "description": "List upcoming unpaid bills/commitments and due dates.",
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "plan_salary_allocation",
+            "description": "Recommend how to allocate monthly salary across commitments, savings, and daily spending.",
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "add_transaction",
+            "description": "Prepare a validated income or expense transaction for user confirmation.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "type": {"type": "string", "enum": ["income", "expense", "deduction"]},
+                    "amount": {"type": "number"},
+                    "category_name": {"type": "string"},
+                    "occurred_on": {"type": "string", "description": "YYYY-MM-DD"},
+                    "merchant": {"type": "string"},
+                    "notes": {"type": "string"},
+                },
+                "required": ["type", "amount", "category_name"],
+            },
+        },
+    },
+]
+
+
+async def _run_openai_compatible_chat(
+    message: str,
+    history: list[AIMessageOut],
+    repo: FinanceRepository,
+    user_id: str,
+    active_month: Optional[str],
+    settings: Settings,
+) -> tuple[str, Optional[str], Optional[dict], bool, Optional[dict]]:
+    base_url = settings.llm_base_url.strip() or "https://api.openai.com/v1"
+    url = f"{base_url.rstrip('/')}/chat/completions"
+    system_prompt = (
+        "You are Personal AI Accountant, a disciplined, clear, non-judgmental personal financial advisor. "
+        "NEVER calculate or invent balances, totals, or dates yourself—always invoke the provided backend tools "
+        "and cite only exact values returned by tools. You recommend and explain; you never transfer money or execute banking actions. "
+        "If the user wants to record a transaction and details are clear, call add_transaction (which queues it for user confirmation); "
+        "if amount, type, or category is missing, ask a brief clarifying question."
+    )
+
+    messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
+    for h in history[-8:]:
+        if h.role in ("user", "assistant"):
+            messages.append({"role": h.role, "content": h.content})
+    messages.append({"role": "user", "content": message})
+
+    last_tool_name: Optional[str] = None
+    last_tool_result: Optional[dict] = None
+    pending_action: Optional[dict] = None
+    requires_confirmation = False
+
+    async with httpx.AsyncClient(timeout=settings.llm_timeout_seconds) as client:
+        for _ in range(4):
+            resp = await client.post(
+                url,
+                headers={"Authorization": f"Bearer {settings.llm_api_key}"},
+                json={
+                    "model": settings.llm_model,
+                    "messages": messages,
+                    "tools": OPENAI_TOOL_DEFINITIONS,
+                    "tool_choice": "auto",
+                    "temperature": 0.2,
+                },
+            )
+            resp.raise_for_status()
+            choice = resp.json()["choices"][0]["message"]
+            tool_calls = choice.get("tool_calls") or []
+            if not tool_calls:
+                return (
+                    choice.get("content") or "Here is your financial update.",
+                    last_tool_name,
+                    last_tool_result,
+                    requires_confirmation,
+                    pending_action,
+                )
+
+            messages.append(choice)
+            for tc in tool_calls:
+                fn_name = tc["function"]["name"]
+                raw_args = json.loads(tc["function"].get("arguments") or "{}")
+                last_tool_name = fn_name
+
+                if fn_name == "add_transaction":
+                    try:
+                        parsed = AddTransactionToolArgs(**raw_args)
+                        profile = _effective_profile(repo.get_or_create_profile(user_id))
+                        sym = profile.currency_symbol
+                        requires_confirmation = True
+                        pending_action = {
+                            "action_type": "add_transaction",
+                            "summary": f"Record {parsed.type} of {sym}{parsed.amount:,.2f} under {parsed.category_name} on {parsed.occurred_on.isoformat()}",
+                            "data": {
+                                "type": parsed.type,
+                                "amount": str(parsed.amount),
+                                "category_name": parsed.category_name,
+                                "occurred_on": parsed.occurred_on.isoformat(),
+                                "merchant": parsed.merchant,
+                                "notes": parsed.notes,
+                            },
+                        }
+                        tool_out = {"status": "awaiting_user_confirmation", **pending_action}
+                    except ValidationError as exc:
+                        tool_out = {"error": f"Invalid transaction arguments: {exc}"}
+                else:
+                    tool_out = _execute_read_tool(fn_name, raw_args, repo, user_id, active_month)
+
+                last_tool_result = tool_out
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tc["id"],
+                        "content": json.dumps(tool_out),
+                    }
+                )
+
+    return (
+        "I gathered your financial data; please check the pending confirmation or rephrase your question.",
+        last_tool_name,
+        last_tool_result,
+        requires_confirmation,
+        pending_action,
+    )
+
+
+async def handle_ai_chat(
+    *,
+    user_id: str,
+    message: str,
+    conversation_id: Optional[str],
+    active_month: Optional[str],
+    repo: FinanceRepository,
+    settings: Settings,
+) -> AIChatResponse:
+    conversations = repo.list_ai_conversations(user_id)
+    if conversation_id and any(c.id == conversation_id for c in conversations):
+        conv_id = conversation_id
+    elif conversations:
+        conv_id = conversations[0].id
+    else:
+        conv = repo.create_ai_conversation(user_id, "Personal Accountant Session")
+        conv_id = conv.id
+
+    history = repo.list_ai_messages(user_id, conv_id)
+    user_msg = repo.add_ai_message(user_id, conv_id, role="user", content=message.strip())
+
+    if settings.is_ai_configured and settings.llm_provider in ("openai", "openai_compatible"):
+        try:
+            reply, tool_name, tool_result, req_conf, pending = await _run_openai_compatible_chat(
+                message, history, repo, user_id, active_month, settings
+            )
+        except Exception as exc:
+            # Graceful degradation if external LLM API errors out
+            reply, tool_name, tool_result, req_conf, pending = _run_deterministic_fallback(
+                message, repo, user_id, active_month, settings
+            )
+            reply = f"(External LLM unavailable: {type(exc).__name__}. Answered via Financial Engine.)\n\n{reply}"
+    else:
+        reply, tool_name, tool_result, req_conf, pending = _run_deterministic_fallback(
+            message, repo, user_id, active_month, settings
+        )
+
+    assistant_msg = repo.add_ai_message(
+        user_id,
+        conv_id,
+        role="assistant",
+        content=reply,
+        tool_name=tool_name,
+        tool_result=tool_result,
+        requires_confirmation=req_conf,
+        confirmation_status="pending" if req_conf else None,
+        pending_action=pending,
+    )
+
+    return AIChatResponse(
+        conversation_id=conv_id,
+        user_message=user_msg,
+        assistant_message=assistant_msg,
+        data_mutated=False,
+    )
+
+
+def confirm_pending_ai_action(
+    *,
+    user_id: str,
+    message_id: str,
+    decision: Literal["confirm", "reject"],
+    repo: FinanceRepository,
+) -> tuple[AIMessageOut, bool]:
+    msg = repo.get_ai_message(user_id, message_id)
+    if msg is None or not msg.requires_confirmation or msg.confirmation_status != "pending":
+        raise ValueError("Pending confirmation message not found.")
+
+    profile = repo.get_or_create_profile(user_id)
+    is_demo = profile.demo_mode_enabled
+
+    if decision == "reject":
+        updated = repo.update_ai_message_confirmation(user_id, message_id, "rejected")
+        assert updated is not None
+        repo.add_ai_message(
+            user_id,
+            msg.conversation_id,
+            role="assistant",
+            content="Cancelled. No transaction was recorded.",
+        )
+        return updated, False
+
+    if msg.pending_action and msg.pending_action.action_type == "add_transaction":
+        d = msg.pending_action.data
+        tx_in = TransactionCreate(
+            type=d["type"],
+            amount=Decimal(str(d["amount"])),
+            category_name=d["category_name"],
+            occurred_on=date.fromisoformat(d["occurred_on"]),
+            merchant=d.get("merchant"),
+            notes=d.get("notes"),
+            source="ai_confirmed",
+        )
+        created = repo.create_transaction(user_id, tx_in, is_demo=is_demo)
+        updated = repo.update_ai_message_confirmation(user_id, message_id, "confirmed")
+        assert updated is not None
+        _, snap = _compute_snapshot(repo, user_id)
+        sym = snap.currency_symbol
+        repo.add_ai_message(
+            user_id,
+            msg.conversation_id,
+            role="assistant",
+            content=(
+                f"Recorded {created.type} of **{sym}{created.amount:,.2f}** under **{created.category_name}**. "
+                f"Updated balance: **{sym}{snap.recorded_balance:,.2f}** | "
+                f"Daily safe spend: **{sym}{snap.daily_safe_to_spend:,.2f}/day**."
+            ),
+            tool_name="add_transaction",
+            tool_result={"transaction_id": created.id, "recorded_balance": str(snap.recorded_balance)},
+        )
+        return updated, True
+
+    if msg.pending_action and msg.pending_action.action_type == "create_savings_goal":
+        d = msg.pending_action.data
+        goal = repo.create_savings_goal(
+            user_id,
+            SavingsGoalCreate(
+                name=d["name"],
+                target_amount=Decimal(str(d["target_amount"])),
+                target_date=date.fromisoformat(d["target_date"]) if d.get("target_date") else None,
+            ),
+            is_demo=is_demo,
+        )
+        updated = repo.update_ai_message_confirmation(user_id, message_id, "confirmed")
+        assert updated is not None
+        repo.add_ai_message(
+            user_id,
+            msg.conversation_id,
+            role="assistant",
+            content=f"Created savings goal **{goal.name}** with target **{goal.target_amount:,.2f}**.",
+        )
+        return updated, True
+
+    raise ValueError("Unsupported pending action type.")
+
