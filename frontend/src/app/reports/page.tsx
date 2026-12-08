@@ -293,9 +293,9 @@ export default function ReportsPage() {
             {/* Coaching Callout (Sage in Light Mode, Pure Monochrome in Dark Mode) */}
             <Link
               href="/budgets"
-              className="flex items-center gap-3 rounded-2xl bg-[#EAF2EC] p-3.5 transition-colors hover:bg-[#E1ECE4] dark:border dark:border-white/12 dark:bg-[#141414] dark:hover:bg-[#1A1A1A]"
+              className="flex items-center gap-3 rounded-2xl bg-[#EAF2EC] p-3.5 transition-colors hover:bg-[#E1ECE4] dark:border dark:border-white/15 dark:bg-[#141414] dark:hover:bg-[#1A1A1A]"
             >
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#D3E7D9] text-[#0E3B2E] dark:bg-white/12 dark:text-white">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#D3E7D9] text-[#0E3B2E] dark:bg-neutral-800 dark:text-white">
                 <Sprout className="h-5 w-5" />
               </span>
               <div className="min-w-0 flex-1">

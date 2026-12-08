@@ -338,7 +338,7 @@ function HomeContent() {
               <Link
                 href="/analytics"
                 aria-label="Open Analytics"
-                className="flex h-7 w-7 items-center justify-center rounded-full bg-white/12 text-emerald-200 transition-colors hover:bg-white/20 dark:text-white"
+                className="flex h-7 w-7 items-center justify-center rounded-full bg-white/15 text-emerald-200 transition-colors hover:bg-white/25 dark:text-white"
               >
                 <BarChart2 className="h-3.5 w-3.5" />
               </Link>
@@ -368,7 +368,7 @@ function HomeContent() {
               </div>
             </div>
 
-            <div className="mt-4 flex items-center justify-between border-t border-white/12 pt-3 text-[11px] text-white/80">
+            <div className="mt-4 flex items-center justify-between border-t border-white/15 pt-3 text-[11px] text-white/80">
               <span>
                 Safe daily:{" "}
                 <strong className="font-semibold tabular-nums text-emerald-200 dark:text-white">
@@ -441,9 +441,9 @@ function HomeContent() {
           <button
             type="button"
             onClick={() => setAiOpen(true)}
-            className="flex w-full items-center gap-3 rounded-2xl bg-[#EAF2EC] p-3.5 text-left transition-colors hover:bg-[#E1ECE4] dark:border dark:border-white/12 dark:bg-[#141414] dark:hover:bg-[#1A1A1A]"
+            className="flex w-full items-center gap-3 rounded-2xl bg-[#EAF2EC] p-3.5 text-left transition-colors hover:bg-[#E1ECE4] dark:border dark:border-white/15 dark:bg-[#141414] dark:hover:bg-[#1A1A1A]"
           >
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#D3E7D9] text-[#0E3B2E] dark:bg-white/12 dark:text-white">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#D3E7D9] text-[#0E3B2E] dark:bg-neutral-800 dark:text-white">
               <Sprout className="h-5 w-5" />
             </span>
             <div className="min-w-0 flex-1">
