@@ -139,8 +139,8 @@ function TransactionsContent() {
 
         {/* Filters */}
         <Card>
-          <CardContent className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-6">
-            <div className="relative lg:col-span-2">
+          <CardContent className="grid grid-cols-2 gap-2.5 p-3.5">
+            <div className="relative col-span-2">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
                 value={search}
@@ -152,7 +152,7 @@ function TransactionsContent() {
             <select
               value={typeFilter}
               onChange={(e) => setTypeFilter(e.target.value)}
-              className="h-9 rounded-lg border border-input bg-background/80 px-3 text-xs"
+              className="h-10 rounded-[12px] border border-input bg-background px-3 text-xs"
             >
               <option value="all">All Types</option>
               <option value="income">Income Only</option>
@@ -162,7 +162,7 @@ function TransactionsContent() {
             <select
               value={categoryFilter}
               onChange={(e) => setCategoryFilter(e.target.value)}
-              className="h-9 rounded-lg border border-input bg-background/80 px-3 text-xs"
+              className="h-10 rounded-[12px] border border-input bg-background px-3 text-xs"
             >
               <option value="all">All Categories</option>
               {categories.map((c) => (

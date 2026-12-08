@@ -149,8 +149,8 @@ export default function SettingsPage() {
           </div>
         </div>
 
-        <div className="grid gap-6 lg:grid-cols-12">
-          <Card className="lg:col-span-7">
+        <div className="space-y-4">
+          <Card>
             <CardHeader>
               <CardTitle>Your Money &amp; Salary Setup</CardTitle>
               <CardDescription>
@@ -158,8 +158,8 @@ export default function SettingsPage() {
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
-                <div className="grid gap-3 sm:grid-cols-2">
+              <form onSubmit={(e) => void handleSave(e)} className="space-y-3.5">
+                <div className="space-y-3">
                   <div className="space-y-1">
                     <label className="text-xs font-medium text-foreground">
                       Your Name
@@ -177,7 +177,7 @@ export default function SettingsPage() {
                     <select
                       value={currencyCode}
                       onChange={(e) => setCurrencyCode(e.target.value)}
-                      className="flex h-9 w-full rounded-lg border border-input bg-background/80 px-3 text-xs"
+                      className="flex h-10 w-full rounded-[12px] border border-input bg-background px-3.5 text-xs shadow-sm"
                     >
                       {CURRENCIES.map((c) => (
                         <option key={c.code} value={c.code}>
@@ -188,7 +188,7 @@ export default function SettingsPage() {
                   </div>
                 </div>
 
-                <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-3">
                   <div className="space-y-1">
                     <label className="text-xs font-medium text-foreground">
                       Initial Account Balance
@@ -223,7 +223,7 @@ export default function SettingsPage() {
                   </div>
                 </div>
 
-                <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-3">
                   <div className="space-y-1">
                     <label className="text-xs font-medium text-foreground">
                       Monthly Payday Date (1–31)
@@ -258,7 +258,7 @@ export default function SettingsPage() {
                   </div>
                 </div>
 
-                <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-3">
                   <div className="space-y-1">
                     <label className="text-xs font-medium text-foreground">
                       Monthly Savings Goal (10% Default)
@@ -291,7 +291,7 @@ export default function SettingsPage() {
                         setTheme(next);
                         void api.updateProfile({ theme: next }).catch(() => {});
                       }}
-                      className="flex h-9 w-full rounded-lg border border-input bg-background/80 px-3 text-xs"
+                      className="flex h-10 w-full rounded-[12px] border border-input bg-background px-3.5 text-xs shadow-sm"
                     >
                       <option value="dark">Dark (Black &amp; White)</option>
                       <option value="light">Light</option>
@@ -306,14 +306,14 @@ export default function SettingsPage() {
                   </p>
                 )}
 
-                <Button type="submit" disabled={saving}>
+                <Button type="submit" disabled={saving} className="w-full rounded-[12px]">
                   {saving ? "Saving..." : "Save Settings"}
                 </Button>
               </form>
             </CardContent>
           </Card>
 
-          <div className="space-y-6 lg:col-span-5">
+          <div className="space-y-4">
             {/* On-Phone Vault, AI Keys & Backup */}
             <InstallAppCard
               onKeysUpdated={() => {

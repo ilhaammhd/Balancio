@@ -107,7 +107,7 @@ export default function IncomePage() {
         </div>
 
         {snap && (
-          <div className="grid gap-4 sm:grid-cols-3">
+          <div className="space-y-3">
             <Card variant="glass">
               <CardHeader className="pb-2">
                 <CardTitle className="text-xs font-medium text-muted-foreground">
@@ -159,7 +159,7 @@ export default function IncomePage() {
           </div>
         )}
 
-        <div className="grid gap-6 lg:grid-cols-2">
+        <div className="space-y-4">
           <Card>
             <CardHeader>
               <CardTitle>Salary Schedule Credits</CardTitle>

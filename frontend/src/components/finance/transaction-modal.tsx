@@ -225,7 +225,7 @@ export function TransactionModal({
           </button>
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-2 gap-2.5">
           <div className="space-y-1.5">
             <label className="text-xs font-medium text-muted-foreground">
               Amount ({symbol})
@@ -254,7 +254,7 @@ export function TransactionModal({
           </div>
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="space-y-3">
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
               <label className="text-xs font-medium text-muted-foreground">
@@ -271,7 +271,7 @@ export function TransactionModal({
             <select
               value={categoryName}
               onChange={(e) => setCategoryName(e.target.value)}
-              className="flex h-9 w-full rounded-lg border border-input bg-background/80 px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+              className="flex h-10 w-full rounded-[12px] border border-input bg-background px-3.5 text-xs text-foreground shadow-sm focus:outline-none focus:ring-2 focus:ring-ring"
             >
               {categoryOptions.map((c) => (
                 <option key={c} value={c}>

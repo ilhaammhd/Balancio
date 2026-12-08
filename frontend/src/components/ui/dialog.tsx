@@ -46,31 +46,40 @@ export function Dialog({
       />
       <div
         className={cn(
-          "liquid-glass relative z-10 max-h-[88%] w-full overflow-y-auto rounded-t-3xl p-5 text-foreground shadow-2xl transition-all duration-200",
+          "liquid-glass relative z-10 flex max-h-[90%] w-full flex-col overflow-hidden rounded-t-3xl text-foreground shadow-2xl transition-all duration-200",
           className,
         )}
       >
-        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-foreground/20" />
-        <div className="flex items-start justify-between gap-4 pb-4">
-          <div>
-            <h2 id="dialog-title" className="text-base font-semibold tracking-tight">
-              {title}
-            </h2>
-            {description && (
-              <p className="mt-1 text-xs text-muted-foreground">{description}</p>
-            )}
+        <div className="shrink-0 border-b border-border px-5 pb-3.5 pt-3">
+          <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-foreground/20" />
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h2
+                id="dialog-title"
+                className="text-base font-bold tracking-tight text-foreground"
+              >
+                {title}
+              </h2>
+              {description && (
+                <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
+                  {description}
+                </p>
+              )}
+            </div>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8 shrink-0 rounded-full bg-secondary/70"
+              onClick={() => onOpenChange(false)}
+              aria-label="Close dialog"
+            >
+              <X className="h-4 w-4" />
+            </Button>
           </div>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8 shrink-0"
-            onClick={() => onOpenChange(false)}
-            aria-label="Close dialog"
-          >
-            <X className="h-4 w-4" />
-          </Button>
         </div>
-        {children}
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+          {children}
+        </div>
       </div>
     </div>
   );

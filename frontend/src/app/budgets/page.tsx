@@ -225,7 +225,7 @@ export default function BudgetsPage() {
             {hasIncomeOrRecs && (
               <CardContent className="space-y-5">
                 {/* 3-Pillar Monthly Allocation: Needs / Wants / Invest */}
-                <div className="grid gap-3 sm:grid-cols-3">
+                <div className="space-y-3">
                   <div className="solid-surface rounded-2xl p-3.5">
                     <div className="flex items-center justify-between text-xs text-muted-foreground">
                       <span>1. Essentials &amp; Fixed Bills</span>
@@ -282,7 +282,7 @@ export default function BudgetsPage() {
                       </span>
                     </div>
 
-                    <div className="grid gap-3 md:grid-cols-3">
+                    <div className="space-y-3">
                       {plan.investment_allocations.map((bucket) => (
                         <div
                           key={bucket.bucket_name}
@@ -457,7 +457,7 @@ export default function BudgetsPage() {
               </CardContent>
             </Card>
           ) : (
-            <div className="grid gap-4 md:grid-cols-2">
+            <div className="space-y-3">
               {statuses.map((b) => {
                 const pct = Number.parseFloat(b.utilization_pct);
                 const isOver = b.status === "exceeded";

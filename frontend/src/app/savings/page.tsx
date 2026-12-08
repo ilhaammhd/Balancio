@@ -139,7 +139,7 @@ export default function SavingsPage() {
             </CardContent>
           </Card>
         ) : (
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="space-y-3">
             {goals.map((g) => (
               <Card key={g.id}>
                 <CardHeader className="flex flex-row items-start justify-between pb-2">

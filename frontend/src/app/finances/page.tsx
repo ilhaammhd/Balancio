@@ -174,36 +174,36 @@ export default function MyFinancesPage() {
               </div>
             </CardHeader>
             <CardContent>
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <div className="rounded-lg border border-border bg-background/50 p-3">
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="rounded-xl border border-border bg-background/50 p-3">
                   <p className="text-[11px] text-muted-foreground">
-                    1. Actual Recorded Balance
+                    1. Recorded Balance
                   </p>
-                  <p className="mt-1 font-mono text-lg font-semibold tabular-nums">
+                  <p className="mt-1 font-mono text-base font-semibold tabular-nums">
                     {formatCurrency(snap.recorded_balance, currency)}
                   </p>
                 </div>
-                <div className="rounded-lg border border-border bg-background/50 p-3">
+                <div className="rounded-xl border border-border bg-background/50 p-3">
                   <p className="text-[11px] text-muted-foreground">
-                    2. Reserved Commitments
+                    2. Reserved Bills
                   </p>
-                  <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-highlight">
+                  <p className="mt-1 font-mono text-base font-semibold tabular-nums text-highlight">
                     - {formatCurrency(snap.reserved_commitments, currency)}
                   </p>
                 </div>
-                <div className="rounded-lg border border-border bg-background/50 p-3">
+                <div className="rounded-xl border border-border bg-background/50 p-3">
                   <p className="text-[11px] text-muted-foreground">
-                    3. Protected Savings Reserves
+                    3. Savings Reserves
                   </p>
-                  <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-primary">
+                  <p className="mt-1 font-mono text-base font-semibold tabular-nums text-primary">
                     - {formatCurrency(snap.protected_savings_reserved, currency)}
                   </p>
                 </div>
-                <div className="rounded-lg border border-primary/30 bg-primary/10 p-3">
+                <div className="rounded-xl border border-primary/30 bg-primary/10 p-3">
                   <p className="text-[11px] text-muted-foreground">
                     = Discretionary ({snap.days_until_payday}d)
                   </p>
-                  <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-foreground">
+                  <p className="mt-1 font-mono text-base font-semibold tabular-nums text-foreground">
                     {formatCurrency(snap.discretionary_remaining, currency)}
                   </p>
                 </div>
@@ -212,7 +212,7 @@ export default function MyFinancesPage() {
           </Card>
         )}
 
-        <div className="grid gap-6 lg:grid-cols-2">
+        <div className="space-y-4">
           {/* Commitments Table */}
           <Card>
             <CardHeader>
