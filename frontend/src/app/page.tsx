@@ -4,41 +4,34 @@ import * as React from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
-  ArrowDownLeft,
+  ArrowLeftRight,
   ArrowRight,
-  ArrowUpRight,
-  CalendarClock,
+  BarChart2,
+  Bell,
+  Briefcase,
+  Car,
   Check,
   ChevronRight,
-  Lightbulb,
-  Lock,
-  MessageSquare,
-  PiggyBank,
+  CreditCard,
+  Eye,
+  EyeOff,
+  HeartPulse,
+  Home as HomeIcon,
+  MoreHorizontal,
   Plus,
   Receipt,
-  ShieldCheck,
-  Sparkles,
-  TrendingUp,
-  Wallet,
+  Repeat,
+  Search,
+  Send,
+  ShoppingBag,
+  Sprout,
+  Utensils,
 } from "lucide-react";
 import { useFinance } from "@/components/finance/finance-provider";
-import {
-  BalanceSparkline,
-  IncomeVsExpensesChart,
-  SpendingDonutChart,
-  UsageRing,
-} from "@/components/finance/overview-charts";
-import { AppShell } from "@/components/layout/app-shell";
+import { AppShell, useMobileShell } from "@/components/layout/app-shell";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { Progress } from "@/components/ui/progress";
 import { api } from "@/lib/api";
+import type { Transaction } from "@/lib/types";
 import { formatCurrency } from "@/lib/utils";
 
 function greetingByHour(): string {
@@ -48,23 +41,125 @@ function greetingByHour(): string {
   return "Good evening";
 }
 
-export default function OverviewPage() {
+function splitMoneyParts(
+  amountStr: string | number,
+  symbol: string,
+): { whole: string; decimals: string } {
+  const num =
+    typeof amountStr === "number"
+      ? amountStr
+      : Number.parseFloat(String(amountStr || "0")) || 0;
+  const sign = num < 0 ? "-" : "";
+  const abs = Math.abs(num);
+  const fixed = abs.toFixed(2);
+  const [intPart, decPart] = fixed.split(".");
+  const formattedInt = Number(intPart).toLocaleString("en-IN");
+  return {
+    whole: `${sign}${symbol}${formattedInt}`,
+    decimals: `.${decPart}`,
+  };
+}
+
+function formatTxDate(isoDate: string): string {
+  const clean = isoDate.slice(0, 10);
+  const now = new Date();
+  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  if (clean === todayIso) return "Today";
+  const [y, m, d] = clean.split("-").map(Number);
+  const months = [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+  ];
+  return `${months[(m - 1) % 12]} ${d}, ${y}`;
+}
+
+function getCategoryAvatar(tx: Transaction): {
+  bg: string;
+  fg: string;
+  Icon: React.ComponentType<{ className?: string }>;
+} {
+  if (tx.type === "income") {
+    return {
+      bg: "bg-[#DDF3E6] dark:bg-emerald-950",
+      fg: "text-[#0E3B2E] dark:text-emerald-300",
+      Icon: Briefcase,
+    };
+  }
+  const cat = tx.category_name.toLowerCase();
+  if (cat.includes("subscr") || cat.includes("netflix")) {
+    return {
+      bg: "bg-[#FEE2E2] dark:bg-red-950/70",
+      fg: "text-[#DC2626] dark:text-red-300",
+      Icon: Repeat,
+    };
+  }
+  if (cat.includes("food") || cat.includes("grocer") || cat.includes("din")) {
+    return {
+      bg: "bg-[#DCFCE7] dark:bg-emerald-950/70",
+      fg: "text-[#15803D] dark:text-emerald-300",
+      Icon: Utensils,
+    };
+  }
+  if (cat.includes("travel") || cat.includes("uber") || cat.includes("fuel")) {
+    return {
+      bg: "bg-[#FEF3C7] dark:bg-amber-950/70",
+      fg: "text-[#D97706] dark:text-amber-300",
+      Icon: Car,
+    };
+  }
+  if (cat.includes("shop")) {
+    return {
+      bg: "bg-[#E0E7FF] dark:bg-indigo-950/70",
+      fg: "text-[#4338CA] dark:text-indigo-300",
+      Icon: ShoppingBag,
+    };
+  }
+  if (cat.includes("rent") || cat.includes("home")) {
+    return {
+      bg: "bg-[#E0F2FE] dark:bg-sky-950/70",
+      fg: "text-[#0369A1] dark:text-sky-300",
+      Icon: HomeIcon,
+    };
+  }
+  if (cat.includes("health") || cat.includes("medic")) {
+    return {
+      bg: "bg-[#CCFBF1] dark:bg-teal-950/70",
+      fg: "text-[#0F766E] dark:text-teal-300",
+      Icon: HeartPulse,
+    };
+  }
+  return {
+    bg: "bg-[#EEF2EE] dark:bg-secondary",
+    fg: "text-[#0E3B2E] dark:text-emerald-200",
+    Icon: CreditCard,
+  };
+}
+
+function HomeContent() {
   const {
     dashboard,
     loading,
     error,
-    activeMonth,
-    setActiveMonth,
     refreshDashboard,
     notifyDataMutated,
     openTxModal,
-    setTxModalOpen,
     setOnboardingOpen,
     setAiOpen,
-    askAccountant,
     showToast,
   } = useFinance();
+  const { openDrawer, toggleSearch } = useMobileShell();
 
+  const [hideBalance, setHideBalance] = React.useState(false);
   const [payingId, setPayingId] = React.useState<string | null>(null);
   const [enablingDemo, setEnablingDemo] = React.useState(false);
 
@@ -72,7 +167,7 @@ export default function OverviewPage() {
     setPayingId(id);
     try {
       await api.payCommitment(id, true);
-      showToast("Commitment paid — balance and metrics updated.");
+      showToast("Bill marked paid — balance updated.");
       notifyDataMutated();
     } finally {
       setPayingId(null);
@@ -92,669 +187,414 @@ export default function OverviewPage() {
   const profile = dashboard?.profile;
   const snap = dashboard?.snapshot;
   const currency = snap?.currency_code || "INR";
-
-  const reservedTotal = snap
-    ? Number.parseFloat(snap.reserved_commitments) +
-      Number.parseFloat(snap.protected_savings_reserved)
-    : 0;
-
-  const monthlyIncomeVal = snap ? Number.parseFloat(snap.monthly_income) : 0;
-  const totalExpensesVal = snap ? Number.parseFloat(snap.total_expenses) : 0;
-  const budgetLimitVal = snap
-    ? Number.parseFloat(snap.monthly_budget_limit_total)
-    : 0;
-  const usageBase = budgetLimitVal > 0 ? budgetLimitVal : monthlyIncomeVal;
-  const usedPercent =
-    usageBase > 0
-      ? Math.min(100, Math.round((totalExpensesVal / usageBase) * 100))
-      : totalExpensesVal > 0
-        ? 100
-        : 0;
-
-  const savingsCurrent = snap
-    ? Number.parseFloat(snap.total_savings_accumulated)
-    : 0;
-  const savingsTarget = snap ? Number.parseFloat(snap.savings_target_total) : 0;
-  const savingsPct =
-    savingsTarget > 0
-      ? Math.min(100, Math.round((savingsCurrent / savingsTarget) * 100))
-      : 0;
-
-  const firstGoal = dashboard?.savings_goals?.[0];
+  const sym = snap?.currency_symbol || "₹";
   const topInsight = snap?.insights?.[0];
-  const showSetupBanner =
+  const showWelcomeCover =
     dashboard && !dashboard.has_real_records && !profile?.demo_mode_enabled;
 
-  return (
-    <AppShell>
-      <div className="space-y-4 sm:space-y-5">
-        {/* Welcome Section & Prominent Add Income / Add Expense Actions */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
-              {greetingByHour()}
-              {profile?.full_name ? `, ${profile.full_name}` : ""}
-            </h1>
-            <p className="text-xs text-muted-foreground">
-              Your Balancio ledger, cashflow, and payday guard at a glance.
-            </p>
-          </div>
+  const balanceParts = splitMoneyParts(snap?.available_balance || "0", sym);
 
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              type="month"
-              value={activeMonth}
-              onChange={(e) => e.target.value && setActiveMonth(e.target.value)}
-              aria-label="Select month"
-              className="liquid-glass hidden h-9 rounded-xl px-3 text-xs font-medium text-foreground focus:outline-none focus:ring-2 focus:ring-primary sm:block"
-            />
-            <Button
-              size="sm"
-              className="h-9 gap-1.5"
-              onClick={() => openTxModal("income")}
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Add Income
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-9 gap-1.5"
-              onClick={() => openTxModal("expense")}
-            >
-              <Plus className="h-3.5 w-3.5 text-destructive" />
-              Add Expense
-            </Button>
-          </div>
+  return (
+    <div className="space-y-4 pt-1">
+      {/* Top Greeting Bar Matching Mockup */}
+      <div className="flex items-center justify-between gap-3 pt-[env(safe-area-inset-top)]">
+        <div className="min-w-0">
+          <h1 className="truncate text-lg font-bold tracking-tight text-foreground">
+            {greetingByHour()}
+            {profile?.full_name ? `, ${profile.full_name}` : ""}
+          </h1>
+          <p className="truncate text-xs text-muted-foreground">
+            Let&apos;s build your brighter future
+          </p>
         </div>
 
-        {/* Loading & Error States */}
-        {loading && !dashboard && (
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="flex shrink-0 items-center gap-1 rounded-full border border-border bg-card px-1.5 py-1 shadow-sm">
+          <button
+            type="button"
+            onClick={toggleSearch}
+            aria-label="Search transactions"
+            className="flex h-8 w-8 items-center justify-center rounded-full text-foreground transition-colors hover:bg-secondary"
+          >
+            <Search className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setAiOpen(true)}
+            aria-label="Open AI Accountant"
+            className="relative flex h-8 w-8 items-center justify-center rounded-full text-foreground transition-colors hover:bg-secondary"
+          >
+            <Bell className="h-4 w-4" />
+            <span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-[#15803D]" />
+          </button>
+        </div>
+      </div>
+
+      {/* Loading & Error States */}
+      {loading && !dashboard && (
+        <div className="space-y-3">
+          <div className="h-40 animate-pulse rounded-3xl bg-secondary" />
+          <div className="grid grid-cols-4 gap-2.5">
             {[1, 2, 3, 4].map((n) => (
               <div
                 key={n}
-                className="solid-surface h-28 animate-pulse rounded-2xl"
+                className="h-16 animate-pulse rounded-2xl bg-secondary"
               />
             ))}
           </div>
-        )}
+        </div>
+      )}
 
-        {error && (
-          <Card className="border-destructive/40 bg-destructive/10">
-            <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
-              <div className="flex items-center gap-2 text-xs text-destructive">
-                <AlertTriangle className="h-4 w-4 shrink-0" />
-                <span>{error}</span>
+      {error && (
+        <div className="flex items-center justify-between gap-3 rounded-2xl border border-destructive/30 bg-destructive/10 p-3.5 text-xs text-destructive">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void refreshDashboard()}
+          >
+            Retry
+          </Button>
+        </div>
+      )}
+
+      {/* Screen 1 Mockup: "Your Money, Better Days" Forest Emerald Welcome Hero (when brand-new) */}
+      {showWelcomeCover && (
+        <div className="forest-hero-card relative overflow-hidden rounded-3xl p-5">
+          <div className="flex items-center justify-between text-[11px] text-white/75">
+            <div className="flex items-center gap-2">
+              <span className="font-mono">01 / 03</span>
+              <div className="flex items-center gap-1">
+                <span className="h-1 w-6 rounded-full bg-emerald-300" />
+                <span className="h-1 w-4 rounded-full bg-white/25" />
+                <span className="h-1 w-4 rounded-full bg-white/25" />
               </div>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void refreshDashboard()}
+            </div>
+            <button
+              type="button"
+              disabled={enablingDemo}
+              onClick={() => void handleEnableDemo()}
+              className="font-medium text-emerald-200 underline hover:text-white"
+            >
+              {enablingDemo ? "Loading..." : "Try Demo"}
+            </button>
+          </div>
+
+          <div className="mt-4 space-y-1.5">
+            <h2 className="text-2xl font-bold leading-tight tracking-tight text-white">
+              Your Money
+              <br />
+              <span className="text-[#C7EDD8]">Better Days</span>
+            </h2>
+            <p className="max-w-[260px] text-xs leading-relaxed text-white/80">
+              Save 10% every month, track daily safe spending, and grow your
+              wealth — all privately on your phone.
+            </p>
+          </div>
+
+          <div className="mt-5 flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setOnboardingOpen(true)}
+              className="flex flex-1 items-center justify-center gap-2 rounded-full bg-white px-4 py-3 text-xs font-semibold text-[#0E3B2E] shadow-md transition-transform active:scale-[0.99]"
+            >
+              <span>Get Started</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {snap && dashboard && (
+        <>
+          {/* Screen 2 Mockup: Deep Forest Emerald Total Balance Hero Card */}
+          <div className="forest-hero-card relative overflow-hidden rounded-3xl p-5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-xs font-medium text-white/85">
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white/15 text-[11px] font-bold text-emerald-200">
+                  {sym}
+                </span>
+                <span>Total Balance</span>
+                <button
+                  type="button"
+                  onClick={() => setHideBalance((v) => !v)}
+                  aria-label={hideBalance ? "Show balance" : "Hide balance"}
+                  className="rounded-full p-1 text-white/75 transition-colors hover:bg-white/10 hover:text-white"
+                >
+                  {hideBalance ? (
+                    <EyeOff className="h-3.5 w-3.5" />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
+
+              <Link
+                href="/analytics"
+                aria-label="Open Analytics"
+                className="flex h-7 w-7 items-center justify-center rounded-full bg-white/12 text-emerald-200 transition-colors hover:bg-white/20"
               >
-                Retry
-              </Button>
-            </CardContent>
-          </Card>
-        )}
-
-        {/* Explicit Onboarding / Demo Mode Banner */}
-        {showSetupBanner && (
-          <Card variant="glass">
-            <CardContent className="flex flex-wrap items-center justify-between gap-4 p-4 sm:p-5">
-              <div className="space-y-1">
-                <p className="text-sm font-medium text-foreground">
-                  Start with your real numbers — or preview Demo Mode
-                </p>
-                <p className="max-w-xl text-xs text-muted-foreground">
-                  Every balance and metric comes directly from your stored
-                  transactions. Set your opening balance and payday, or try
-                  sample INR data.
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" onClick={() => setOnboardingOpen(true)}>
-                  Guided Financial Setup
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={enablingDemo}
-                  onClick={() => void handleEnableDemo()}
-                >
-                  {enablingDemo ? "Loading Demo..." : "Try Demo INR Data"}
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-        )}
-
-        {snap && dashboard && (
-          <>
-            {/* Row 1: Hero Available Balance (Liquid Glass) + Solid Financial KPIs */}
-            <div className="grid gap-4 lg:grid-cols-12">
-              <Card variant="glass" className="relative overflow-hidden lg:col-span-6">
-                <CardHeader className="pb-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5 text-xs font-medium text-muted-foreground">
-                      <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-primary/15 text-primary">
-                        <Wallet className="h-4 w-4" />
-                      </span>
-                      <span>Available Balance</span>
-                    </div>
-                    <div className="liquid-glass-pill flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-medium text-foreground">
-                      <CalendarClock className="h-3 w-3 text-highlight" />
-                      <span className="tabular-nums">
-                        {snap.days_until_payday} days left
-                      </span>
-                    </div>
-                  </div>
-                </CardHeader>
-                <CardContent className="space-y-2.5">
-                  <div>
-                    <p className="font-mono text-3xl font-semibold tracking-tight tabular-nums text-foreground sm:text-4xl">
-                      {formatCurrency(snap.available_balance, currency)}
-                    </p>
-                    <p className="mt-1.5 text-xs text-muted-foreground">
-                      Discretionary left:{" "}
-                      <span
-                        className={`font-mono font-semibold tabular-nums ${
-                          snap.is_deficit ? "text-destructive" : "text-primary"
-                        }`}
-                      >
-                        {formatCurrency(snap.discretionary_remaining, currency)}
-                      </span>{" "}
-                      &bull; Net month savings:{" "}
-                      <span className="font-mono font-medium tabular-nums text-highlight">
-                        {formatCurrency(snap.monthly_net_savings, currency)}
-                      </span>
-                    </p>
-                  </div>
-                  <BalanceSparkline
-                    data={snap.balance_sparkline}
-                    currencyCode={currency}
-                  />
-                </CardContent>
-              </Card>
-
-              {/* Desktop / Tablet 2x2 Solid Surfaces */}
-              <div className="hidden gap-4 sm:grid sm:grid-cols-2 lg:col-span-6">
-                <Card>
-                  <CardHeader className="flex flex-row items-center justify-between pb-2">
-                    <CardTitle className="text-xs font-medium text-muted-foreground">
-                      Monthly Income
-                    </CardTitle>
-                    <ArrowDownLeft className="h-4 w-4 text-primary" />
-                  </CardHeader>
-                  <CardContent>
-                    <p className="font-mono text-2xl font-semibold tabular-nums">
-                      {formatCurrency(snap.monthly_income, currency)}
-                    </p>
-                    <p className="mt-1 text-[11px] text-muted-foreground">
-                      Received in {snap.period_month}
-                    </p>
-                  </CardContent>
-                </Card>
-
-                <Card>
-                  <CardHeader className="flex flex-row items-center justify-between pb-2">
-                    <CardTitle className="text-xs font-medium text-muted-foreground">
-                      Monthly Spending
-                    </CardTitle>
-                    <ArrowUpRight className="h-4 w-4 text-destructive" />
-                  </CardHeader>
-                  <CardContent>
-                    <p className="font-mono text-2xl font-semibold tabular-nums">
-                      {formatCurrency(snap.total_expenses, currency)}
-                    </p>
-                    <p className="mt-1 text-[11px] text-muted-foreground">
-                      Today:{" "}
-                      <span className="font-mono font-medium tabular-nums text-highlight">
-                        {formatCurrency(snap.today_spending, currency)}
-                      </span>
-                    </p>
-                  </CardContent>
-                </Card>
-
-                <Card>
-                  <CardHeader className="flex flex-row items-center justify-between pb-2">
-                    <CardTitle className="text-xs font-medium text-muted-foreground">
-                      Average Monthly Spend
-                    </CardTitle>
-                    <TrendingUp className="h-4 w-4 text-highlight" />
-                  </CardHeader>
-                  <CardContent>
-                    <p className="font-mono text-2xl font-semibold tabular-nums">
-                      {formatCurrency(snap.average_monthly_spending, currency)}
-                    </p>
-                    <p className="mt-1 text-[11px] text-muted-foreground">
-                      Across {snap.active_spending_months} active month
-                      {snap.active_spending_months === 1 ? "" : "s"}
-                    </p>
-                  </CardContent>
-                </Card>
-
-                <Card>
-                  <CardHeader className="flex flex-row items-center justify-between pb-2">
-                    <CardTitle className="text-xs font-medium text-muted-foreground">
-                      Reserved &amp; Savings
-                    </CardTitle>
-                    <Lock className="h-4 w-4 text-muted-foreground" />
-                  </CardHeader>
-                  <CardContent>
-                    <p className="font-mono text-2xl font-semibold tabular-nums">
-                      {formatCurrency(reservedTotal, currency)}
-                    </p>
-                    <p className="mt-1 text-[11px] text-muted-foreground">
-                      Goal savings:{" "}
-                      <span className="font-mono tabular-nums text-primary">
-                        {formatCurrency(snap.total_savings_accumulated, currency)}
-                      </span>
-                    </p>
-                  </CardContent>
-                </Card>
-              </div>
+                <BarChart2 className="h-3.5 w-3.5" />
+              </Link>
             </div>
 
-            {/* Mobile 4-Column Compact Summary Strip (< sm) */}
-            <div className="grid grid-cols-4 gap-2 sm:hidden">
-              <div className="solid-surface flex flex-col items-center rounded-2xl p-2.5 text-center">
-                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-destructive/15 text-destructive">
-                  <ArrowUpRight className="h-3.5 w-3.5" />
-                </span>
-                <span className="mt-1.5 text-[10px] text-muted-foreground">
-                  Today
-                </span>
-                <span className="mt-0.5 font-mono text-xs font-semibold tabular-nums">
-                  {formatCurrency(snap.today_spending, currency)}
-                </span>
-              </div>
-
-              <div className="solid-surface flex flex-col items-center rounded-2xl p-2.5 text-center">
-                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary/15 text-primary">
-                  <ArrowDownLeft className="h-3.5 w-3.5" />
-                </span>
-                <span className="mt-1.5 text-[10px] text-muted-foreground">
-                  Income
-                </span>
-                <span className="mt-0.5 font-mono text-xs font-semibold tabular-nums">
-                  {formatCurrency(snap.monthly_income, currency)}
-                </span>
-              </div>
-
-              <div className="solid-surface flex flex-col items-center rounded-2xl p-2.5 text-center">
-                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-secondary text-secondary-foreground">
-                  <TrendingUp className="h-3.5 w-3.5" />
-                </span>
-                <span className="mt-1.5 text-[10px] text-muted-foreground">
-                  Month
-                </span>
-                <span className="mt-0.5 font-mono text-xs font-semibold tabular-nums">
-                  {formatCurrency(snap.total_expenses, currency)}
-                </span>
-              </div>
-
-              <div className="solid-surface flex flex-col items-center rounded-2xl p-2.5 text-center">
-                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-highlight/15 text-highlight">
-                  <Lock className="h-3.5 w-3.5" />
-                </span>
-                <span className="mt-1.5 text-[10px] text-muted-foreground">
-                  Avg/Mo
-                </span>
-                <span className="mt-0.5 font-mono text-xs font-semibold tabular-nums">
-                  {formatCurrency(snap.average_monthly_spending, currency)}
-                </span>
-              </div>
-            </div>
-
-            {/* Mobile Usage Ring + Daily Safe-to-Spend Card (< sm) */}
-            <Card className="sm:hidden">
-              <CardContent className="flex items-center gap-4 p-4">
-                <UsageRing percent={usedPercent} />
-                <div className="min-w-0 flex-1 space-y-2">
-                  <Link
-                    href="/income"
-                    className="flex items-center justify-between text-xs font-medium text-foreground"
-                  >
-                    <span>Daily Safe-to-Spend</span>
-                    <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
-                  </Link>
-                  <div className="flex items-baseline gap-1">
-                    <span className="font-mono text-xl font-semibold tabular-nums">
-                      {formatCurrency(snap.daily_safe_to_spend, currency)}
-                    </span>
-                    <span className="text-[11px] text-muted-foreground">
-                      / day
-                    </span>
-                  </div>
-                  <Progress
-                    value={snap.is_deficit ? 0 : 72}
-                    indicatorClassName={
-                      snap.is_deficit ? "bg-destructive" : "bg-primary"
-                    }
-                  />
-                  <p className="text-[11px] text-muted-foreground">
-                    Based on remaining discretionary funds
+            <div className="mt-3 flex items-end justify-between gap-3">
+              <div className="min-w-0">
+                {hideBalance ? (
+                  <p className="text-3xl font-bold tracking-wider text-white">
+                    &bull;&bull;&bull;&bull;&bull;&bull;
                   </p>
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* Mobile & Tablet Floating Glass AI Accountant Card (< xl) */}
-            <Card variant="glass" className="xl:hidden">
-              <CardContent className="flex items-center gap-3 p-3.5">
-                <div className="liquid-glass-pill flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-highlight">
-                  <Sparkles className="h-4 w-4" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-semibold text-foreground">
-                      Balancio AI Accountant
-                    </span>
-                    <span className="flex items-center gap-1 text-[10px] font-medium text-primary">
-                      <span className="h-1.5 w-1.5 rounded-full bg-primary" />
-                      Online
-                    </span>
-                  </div>
-                  <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-muted-foreground">
-                    {topInsight
-                      ? topInsight.detail
-                      : "Ask how much you spent today, average monthly spend, or record an expense."}
-                  </p>
-                </div>
-                <Button
-                  size="icon"
-                  variant="glass"
-                  className="h-9 w-9 shrink-0 rounded-xl"
-                  onClick={() => setAiOpen(true)}
-                  aria-label="Open AI Accountant chat"
-                >
-                  <MessageSquare className="h-4 w-4 text-primary" />
-                </Button>
-              </CardContent>
-            </Card>
-
-            {/* Row 2: Monthly Income vs Expenses Chart + Spending Category Analytics */}
-            <div className="grid gap-4 lg:grid-cols-12">
-              <Card className="lg:col-span-6">
-                <CardHeader className="flex flex-row items-center justify-between pb-3">
-                  <div>
-                    <CardTitle>Monthly Income vs. Expenses</CardTitle>
-                    <CardDescription>
-                      6-month cashflow from recorded transactions
-                    </CardDescription>
-                  </div>
-                  <Link
-                    href="/analytics"
-                    className="flex items-center gap-1 text-xs font-medium text-highlight hover:underline"
-                  >
-                    Analytics <ArrowRight className="h-3 w-3" />
-                  </Link>
-                </CardHeader>
-                <CardContent>
-                  <IncomeVsExpensesChart
-                    data={snap.monthly_cashflow_series}
-                    currencyCode={currency}
-                  />
-                </CardContent>
-              </Card>
-
-              <Card className="lg:col-span-6">
-                <CardHeader className="flex flex-row items-center justify-between pb-3">
-                  <div>
-                    <CardTitle>Spending Category Breakdown</CardTitle>
-                    <CardDescription>
-                      Expense distribution for {snap.period_month}
-                    </CardDescription>
-                  </div>
-                  <div className="text-right font-mono text-xs tabular-nums">
-                    <span className="font-semibold text-foreground">
-                      {formatCurrency(snap.total_expenses, currency)}
-                    </span>
-                    {monthlyIncomeVal > 0 && (
-                      <span className="text-muted-foreground">
-                        {" "}
-                        / {formatCurrency(snap.monthly_income, currency)}
-                      </span>
-                    )}
-                  </div>
-                </CardHeader>
-                <CardContent>
-                  <SpendingDonutChart
-                    categories={snap.category_breakdown}
-                    totalSpent={totalExpensesVal}
-                    monthlyIncome={monthlyIncomeVal}
-                    currencyCode={currency}
-                  />
-                </CardContent>
-              </Card>
-            </div>
-
-            {/* Row 3: Daily Safe to Spend, Savings & Insights, & Upcoming Commitments */}
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-12">
-              <Card className="hidden sm:block lg:col-span-3">
-                <CardHeader className="flex flex-row items-center justify-between pb-2">
-                  <CardTitle className="text-xs font-medium text-muted-foreground">
-                    Daily Safe to Spend
-                  </CardTitle>
-                  <ShieldCheck className="h-4 w-4 text-primary" />
-                </CardHeader>
-                <CardContent className="space-y-2.5">
-                  <div className="flex items-baseline gap-1.5">
-                    <span className="font-mono text-2xl font-semibold tabular-nums">
-                      {formatCurrency(snap.daily_safe_to_spend, currency)}
-                    </span>
-                    <span className="text-xs text-muted-foreground">/ day</span>
-                  </div>
-                  <Progress
-                    value={snap.is_deficit ? 0 : 75}
-                    indicatorClassName={
-                      snap.is_deficit ? "bg-destructive" : "bg-primary"
-                    }
-                  />
-                  <p className="text-[11px] text-muted-foreground">
-                    {snap.days_until_payday} day(s) until {snap.effective_payday}
-                  </p>
-                </CardContent>
-              </Card>
-
-              <Card className="hidden sm:block lg:col-span-4">
-                <CardHeader className="flex flex-row items-center justify-between pb-2">
-                  <CardTitle className="text-xs font-medium text-muted-foreground">
-                    Savings &amp; Accountant Insight
-                  </CardTitle>
-                  <PiggyBank className="h-4 w-4 text-highlight" />
-                </CardHeader>
-                <CardContent className="space-y-2.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-mono tabular-nums">
-                      {formatCurrency(snap.total_savings_accumulated, currency)}{" "}
-                      <span className="text-muted-foreground">
-                        / {formatCurrency(snap.savings_target_total, currency)}
-                      </span>
-                    </span>
-                    <span className="font-mono font-medium text-primary">
-                      {savingsPct}%
-                    </span>
-                  </div>
-                  <Progress value={savingsPct} />
-                  {topInsight ? (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        askAccountant("How much can I save this month?")
-                      }
-                      className="liquid-glass flex w-full items-start gap-2 rounded-xl p-2.5 text-left transition-all hover:border-foreground/25"
-                    >
-                      <Lightbulb className="mt-0.5 h-3.5 w-3.5 shrink-0 text-highlight" />
-                      <span className="line-clamp-2 text-[11px] leading-snug text-muted-foreground">
-                        {topInsight.title} —{" "}
-                        {firstGoal ? firstGoal.name : "Ask Balancio"}
-                      </span>
-                    </button>
-                  ) : (
-                    <p className="text-[11px] text-muted-foreground">
-                      Monthly savings capacity:{" "}
-                      <span className="font-mono tabular-nums text-foreground">
-                        {formatCurrency(snap.monthly_net_savings, currency)}
-                      </span>
-                    </p>
-                  )}
-                </CardContent>
-              </Card>
-
-              <Card className="md:col-span-2 lg:col-span-5">
-                <CardHeader className="flex flex-row items-center justify-between pb-2">
-                  <div>
-                    <CardTitle>Upcoming Commitments</CardTitle>
-                    <CardDescription className="hidden sm:block">
-                      Reserved before safe daily spend
-                    </CardDescription>
-                  </div>
-                  <Link
-                    href="/expenses"
-                    className="flex items-center gap-1 text-xs font-medium text-highlight hover:underline"
-                  >
-                    View all <ArrowRight className="h-3 w-3" />
-                  </Link>
-                </CardHeader>
-                <CardContent>
-                  {dashboard.upcoming_commitments.length === 0 ? (
-                    <p className="py-2 text-xs text-muted-foreground">
-                      No upcoming bills. Manage commitments under{" "}
-                      <Link
-                        href="/expenses"
-                        className="text-highlight underline"
-                      >
-                        Expenses
-                      </Link>
-                      .
-                    </p>
-                  ) : (
-                    <div className="divide-y divide-border">
-                      {dashboard.upcoming_commitments.slice(0, 3).map((c) => (
-                        <div
-                          key={c.id}
-                          className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0"
-                        >
-                          <div className="flex min-w-0 items-center gap-2.5">
-                            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-highlight/15 text-highlight">
-                              <Receipt className="h-3.5 w-3.5" />
-                            </span>
-                            <div className="min-w-0">
-                              <p className="truncate text-xs font-medium text-foreground">
-                                {c.title}
-                              </p>
-                              <p className="text-[11px] text-muted-foreground">
-                                {c.next_due_date}
-                              </p>
-                            </div>
-                          </div>
-                          <div className="flex shrink-0 items-center gap-2">
-                            <span className="font-mono text-xs font-semibold tabular-nums">
-                              {formatCurrency(c.amount, currency)}
-                            </span>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="h-7 gap-1 px-2 text-[11px]"
-                              disabled={payingId === c.id}
-                              onClick={() => void handlePayCommitment(c.id)}
-                            >
-                              <Check className="h-3 w-3 text-primary" />
-                              <span className="hidden sm:inline">Pay</span>
-                            </Button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-            </div>
-
-            {/* Row 4: Recent Transactions */}
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between pb-3">
-                <div>
-                  <CardTitle>Recent Transactions</CardTitle>
-                  <CardDescription className="hidden sm:block">
-                    Latest recorded salary credits, deductions, and daily expenses
-                  </CardDescription>
-                </div>
-                <Link
-                  href="/transactions"
-                  className="flex items-center gap-1 text-xs font-medium text-highlight hover:underline"
-                >
-                  View all <ArrowRight className="h-3 w-3" />
-                </Link>
-              </CardHeader>
-              <CardContent>
-                {dashboard.recent_transactions.length === 0 ? (
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-border p-4 text-xs text-muted-foreground">
-                    <span>No transactions recorded yet.</span>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setTxModalOpen(true)}
-                    >
-                      Record First Transaction
-                    </Button>
-                  </div>
                 ) : (
-                  <div className="divide-y divide-border">
-                    {dashboard.recent_transactions.slice(0, 6).map((tx) => (
+                  <p className="truncate font-sans text-[32px] font-bold leading-none tracking-tight tabular-nums text-white">
+                    {balanceParts.whole}
+                    <span className="text-lg font-semibold text-white/75">
+                      {balanceParts.decimals}
+                    </span>
+                  </p>
+                )}
+              </div>
+
+              <div className="shrink-0 text-right">
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-400/20 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-emerald-200">
+                  &#9650; {snap.savings_rate_pct}%
+                </span>
+                <p className="mt-1 text-[10px] text-white/70">savings rate</p>
+              </div>
+            </div>
+
+            <div className="mt-4 flex items-center justify-between border-t border-white/12 pt-3 text-[11px] text-white/80">
+              <span>
+                Safe daily:{" "}
+                <strong className="font-semibold tabular-nums text-emerald-200">
+                  {hideBalance
+                    ? "••••"
+                    : `${formatCurrency(snap.daily_safe_to_spend, currency)}/day`}
+                </strong>
+              </span>
+              <span className="tabular-nums text-white/70">
+                {snap.days_until_payday}d to payday
+              </span>
+            </div>
+          </div>
+
+          {/* 4 Squircle Quick-Action Tiles Matching Mockup */}
+          <div className="grid grid-cols-4 gap-2.5">
+            <button
+              type="button"
+              onClick={() => openTxModal("income")}
+              className="flex flex-col items-center gap-1.5"
+            >
+              <span className="flex h-14 w-full items-center justify-center rounded-2xl bg-secondary text-foreground shadow-sm transition-transform active:scale-95">
+                <Plus className="h-5 w-5 stroke-[2]" />
+              </span>
+              <span className="text-[11px] font-medium text-foreground">
+                Add Money
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openTxModal("expense")}
+              className="flex flex-col items-center gap-1.5"
+            >
+              <span className="flex h-14 w-full items-center justify-center rounded-2xl bg-secondary text-foreground shadow-sm transition-transform active:scale-95">
+                <Send className="h-4 w-4 stroke-[2]" />
+              </span>
+              <span className="text-[11px] font-medium text-foreground">
+                Spend
+              </span>
+            </button>
+
+            <Link
+              href="/budgets"
+              className="flex flex-col items-center gap-1.5"
+            >
+              <span className="flex h-14 w-full items-center justify-center rounded-2xl bg-secondary text-foreground shadow-sm transition-transform active:scale-95">
+                <ArrowLeftRight className="h-4 w-4 stroke-[2]" />
+              </span>
+              <span className="text-[11px] font-medium text-foreground">
+                60/30/10
+              </span>
+            </Link>
+
+            <button
+              type="button"
+              onClick={openDrawer}
+              className="flex flex-col items-center gap-1.5"
+            >
+              <span className="flex h-14 w-full items-center justify-center rounded-2xl bg-secondary text-foreground shadow-sm transition-transform active:scale-95">
+                <MoreHorizontal className="h-5 w-5 stroke-[2]" />
+              </span>
+              <span className="text-[11px] font-medium text-foreground">
+                More
+              </span>
+            </button>
+          </div>
+
+          {/* Soft Sage Coaching Banner Matching Mockup */}
+          <button
+            type="button"
+            onClick={() => setAiOpen(true)}
+            className="flex w-full items-center gap-3 rounded-2xl bg-[#EAF2EC] p-3.5 text-left transition-colors hover:bg-[#E1ECE4] dark:bg-emerald-950/55"
+          >
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#D3E7D9] text-[#0E3B2E] dark:bg-emerald-900/70 dark:text-emerald-200">
+              <Sprout className="h-5 w-5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-semibold text-foreground">
+                {topInsight
+                  ? topInsight.title
+                  : "10% monthly savings rule active"}
+              </p>
+              <p className="mt-0.5 line-clamp-1 text-[11px] text-muted-foreground">
+                {topInsight
+                  ? topInsight.detail
+                  : "Tap to ask Balancio AI how to spend and invest this month."}
+              </p>
+            </div>
+            <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+          </button>
+
+          {/* Upcoming Bills Compact Card (only if unpaid bills exist) */}
+          {dashboard.upcoming_commitments.length > 0 && (
+            <div className="solid-surface rounded-3xl p-4">
+              <div className="mb-2.5 flex items-center justify-between">
+                <p className="text-xs font-semibold text-foreground">
+                  Upcoming Bills Reserved
+                </p>
+                <Link
+                  href="/expenses"
+                  className="text-[11px] font-medium text-muted-foreground hover:text-foreground"
+                >
+                  Manage &rarr;
+                </Link>
+              </div>
+              <div className="space-y-2.5">
+                {dashboard.upcoming_commitments.slice(0, 2).map((c) => (
+                  <div
+                    key={c.id}
+                    className="flex items-center justify-between gap-2.5"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-secondary text-[#0E3B2E] dark:text-emerald-300">
+                        <Receipt className="h-4 w-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold text-foreground">
+                          {c.title}
+                        </p>
+                        <p className="text-[10px] text-muted-foreground">
+                          Due {formatTxDate(c.next_due_date)}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span className="text-xs font-semibold tabular-nums text-foreground">
+                        {formatCurrency(c.amount, currency)}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={payingId === c.id}
+                        onClick={() => void handlePayCommitment(c.id)}
+                        className="inline-flex h-7 items-center gap-1 rounded-full bg-[#0E3B2E] px-2.5 text-[10px] font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+                      >
+                        <Check className="h-3 w-3" />
+                        <span>Pay</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Recent Transactions List Matching Mockup */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between px-0.5">
+              <h2 className="text-sm font-bold tracking-tight text-foreground">
+                Recent Transactions
+              </h2>
+              <Link
+                href="/transactions"
+                className="flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+              >
+                <span>See all</span>
+                <ArrowRight className="h-3 w-3" />
+              </Link>
+            </div>
+
+            <div className="solid-surface rounded-3xl p-3.5">
+              {dashboard.recent_transactions.length === 0 ? (
+                <div className="flex items-center justify-between gap-3 py-2 text-xs text-muted-foreground">
+                  <span>No transactions logged yet.</span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => openTxModal("expense")}
+                  >
+                    + Add First
+                  </Button>
+                </div>
+              ) : (
+                <div className="divide-y divide-border/60">
+                  {dashboard.recent_transactions.slice(0, 6).map((tx) => {
+                    const { bg, fg, Icon } = getCategoryAvatar(tx);
+                    const isIncome = tx.type === "income";
+                    return (
                       <div
                         key={tx.id}
-                        className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                        className="flex items-center justify-between gap-3 py-3 first:pt-0.5 last:pb-0.5"
                       >
-                        <div className="flex min-w-0 items-center gap-2.5">
+                        <div className="flex min-w-0 items-center gap-3">
                           <span
-                            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
-                              tx.type === "income"
-                                ? "bg-primary/15 text-primary"
-                                : tx.type === "deduction"
-                                  ? "bg-highlight/15 text-highlight"
-                                  : "bg-secondary text-secondary-foreground"
-                            }`}
+                            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${bg} ${fg}`}
                           >
-                            {tx.type === "income" ? (
-                              <TrendingUp className="h-3.5 w-3.5" />
-                            ) : (
-                              <ArrowUpRight className="h-3.5 w-3.5" />
-                            )}
+                            <Icon className="h-4 w-4" />
                           </span>
                           <div className="min-w-0">
-                            <p className="truncate text-xs font-medium text-foreground">
-                              {tx.merchant || tx.notes || tx.category_name}
+                            <p className="truncate text-[13px] font-semibold text-foreground">
+                              {tx.merchant || tx.category_name}
                             </p>
-                            <p className="text-[11px] text-muted-foreground">
-                              {tx.occurred_on} &bull; {tx.category_name}
-                              {tx.type === "deduction" ? " (Deduction)" : ""}
+                            <p className="truncate text-[11px] text-muted-foreground">
+                              {tx.category_name}
                             </p>
                           </div>
                         </div>
-                        <span
-                          className={`shrink-0 font-mono text-xs font-semibold tabular-nums ${
-                            tx.type === "income"
-                              ? "text-primary"
-                              : tx.type === "deduction"
-                                ? "text-highlight"
-                                : "text-destructive"
-                          }`}
-                        >
-                          {tx.type === "income" ? "+ " : "- "}
-                          {formatCurrency(tx.amount, currency)}
-                        </span>
+
+                        <div className="shrink-0 text-right">
+                          <p
+                            className={`text-[13px] font-bold tabular-nums ${
+                              isIncome
+                                ? "text-[#15803D] dark:text-emerald-400"
+                                : "text-foreground"
+                            }`}
+                          >
+                            {isIncome ? "+ " : "- "}
+                            {formatCurrency(tx.amount, currency)}
+                          </p>
+                          <p className="text-[10px] text-muted-foreground">
+                            {formatTxDate(tx.occurred_on)}
+                          </p>
+                        </div>
                       </div>
-                    ))}
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          </>
-        )}
-      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+export default function OverviewPage() {
+  return (
+    <AppShell>
+      <HomeContent />
     </AppShell>
   );
 }

@@ -5,17 +5,19 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   ArrowDownLeft,
+  ArrowLeft,
   ArrowLeftRight,
   ArrowUpRight,
   BarChart3,
   Bot,
   LayoutDashboard,
   Menu,
+  PiggyBank,
   Scale,
   Search,
   Settings,
+  SlidersHorizontal,
   Sparkles,
-  User,
   X,
 } from "lucide-react";
 import { AIPanel } from "@/components/ai/ai-panel";
@@ -26,7 +28,6 @@ import { CurvedBottomNav } from "@/components/layout/curved-bottom-nav";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Badge } from "@/components/ui/badge";
 import { BrandLogo } from "@/components/ui/brand-logo";
-import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -36,15 +37,42 @@ interface NavItem {
   icon: React.ComponentType<{ className?: string }>;
 }
 
-const DESKTOP_NAV_ITEMS: NavItem[] = [
-  { label: "Dashboard", href: "/", icon: LayoutDashboard },
+const APP_DRAWER_ITEMS: NavItem[] = [
+  { label: "Home", href: "/", icon: LayoutDashboard },
   { label: "Transactions", href: "/transactions", icon: ArrowLeftRight },
-  { label: "Income", href: "/income", icon: ArrowDownLeft },
-  { label: "Expenses", href: "/expenses", icon: ArrowUpRight },
+  { label: "Spend & Invest Plan", href: "/budgets", icon: SlidersHorizontal },
+  { label: "Income & Salary", href: "/income", icon: ArrowDownLeft },
+  { label: "Bills & Expenses", href: "/expenses", icon: ArrowUpRight },
+  { label: "Savings Goals", href: "/savings", icon: PiggyBank },
+  { label: "Safe-Spend Audit", href: "/finances", icon: Scale },
   { label: "Analytics", href: "/analytics", icon: BarChart3 },
   { label: "AI Accountant", href: "/ai", icon: Bot },
-  { label: "Settings", href: "/settings", icon: Settings },
+  { label: "Settings & Backup", href: "/settings", icon: Settings },
 ];
+
+const PAGE_TITLES: Record<string, string> = {
+  "/transactions": "Transactions",
+  "/budgets": "Spend & Invest",
+  "/income": "Income & Salary",
+  "/expenses": "Bills & Expenses",
+  "/savings": "Savings Goals",
+  "/finances": "Safe-Spend Audit",
+  "/ai": "Balancio AI",
+  "/settings": "Settings",
+  "/auth": "Vault & Account",
+};
+
+const ShellDrawerContext = React.createContext<{
+  openDrawer: () => void;
+  toggleSearch: () => void;
+}>({
+  openDrawer: () => {},
+  toggleSearch: () => {},
+});
+
+export function useMobileShell() {
+  return React.useContext(ShellDrawerContext);
+}
 
 interface AppShellProps {
   title?: string;
@@ -57,7 +85,6 @@ export function AppShell({ children }: AppShellProps) {
   const router = useRouter();
   const {
     dashboard,
-    error,
     aiOpen,
     setAiOpen,
     askAccountant,
@@ -72,11 +99,13 @@ export function AppShell({ children }: AppShellProps) {
   } = useFinance();
 
   const [mobileNavOpen, setMobileNavOpen] = React.useState(false);
+  const [searchOpen, setSearchOpen] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState("");
   const [togglingDemo, setTogglingDemo] = React.useState(false);
 
   React.useEffect(() => {
     setMobileNavOpen(false);
+    setSearchOpen(false);
   }, [pathname]);
 
   function handleSearchSubmit(e: React.FormEvent) {
@@ -85,10 +114,13 @@ export function AppShell({ children }: AppShellProps) {
     if (!q) return;
     const looksLikeQuestion =
       q.includes("?") ||
-      /^(how|can|will|where|what|record|add|should|am i)/i.test(q);
+      /^(how|can|will|where|what|record|add|should|am i|recommend|invest)/i.test(
+        q,
+      );
+    setSearchOpen(false);
+    setSearchQuery("");
     if (looksLikeQuestion) {
       askAccountant(q);
-      setSearchQuery("");
     } else {
       router.push(`/transactions?search=${encodeURIComponent(q)}`);
     }
@@ -106,337 +138,246 @@ export function AppShell({ children }: AppShellProps) {
 
   const profile = dashboard?.profile;
   const isDemo = Boolean(profile?.demo_mode_enabled);
-  const displayName = profile?.full_name?.trim() || "Personal Profile";
-  const userInitial = (profile?.full_name?.trim()?.[0] || "B").toUpperCase();
+  const isCustomHeaderPage =
+    pathname === "/" ||
+    pathname.startsWith("/analytics") ||
+    pathname.startsWith("/reports");
 
-  const sidebarBody = (
-    <div className="flex h-full flex-col justify-between bg-card/85 backdrop-blur-xl dark:bg-black/95">
-      <div>
-        {/* Balancio Brand Mark & Wordmark */}
-        <div className="flex h-16 items-center gap-3 border-b border-border px-5">
-          <BrandLogo size="md" />
-          <div className="min-w-0">
-            <p className="truncate text-base font-semibold tracking-tight text-foreground">
-              Balancio
-            </p>
-            <p className="truncate text-[11px] font-medium text-primary">
-              Personal AI Accountant
-            </p>
-          </div>
-        </div>
+  const resolvedTitle =
+    Object.entries(PAGE_TITLES).find(([prefix]) =>
+      pathname.startsWith(prefix),
+    )?.[1] || "Balancio";
 
-        {/* Navigation Links */}
-        <nav className="space-y-1 px-3 py-4" aria-label="Primary navigation">
-          {DESKTOP_NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const isActive =
-              item.href === "/"
-                ? pathname === "/"
-                : pathname.startsWith(item.href);
-
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={cn(
-                  "flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] font-medium transition-all duration-150",
-                  isActive
-                    ? "liquid-glass-pill text-foreground"
-                    : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
-                )}
-              >
-                <Icon
-                  className={cn(
-                    "h-4 w-4 shrink-0 transition-colors",
-                    isActive ? "text-highlight" : "text-muted-foreground",
-                  )}
-                />
-                <span className="truncate">{item.label}</span>
-              </Link>
-            );
-          })}
-        </nav>
-
-        {/* Secondary Shortcuts */}
-        <div className="mx-3 mt-2 border-t border-border pt-3">
-          <p className="px-3 pb-1.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-            Planning
-          </p>
-          <div className="space-y-0.5">
-            <Link
-              href="/budgets"
-              className={cn(
-                "block rounded-lg px-3 py-1.5 text-xs transition-colors",
-                pathname.startsWith("/budgets")
-                  ? "bg-muted text-foreground font-medium"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              Budget &amp; Invest
-            </Link>
-            <Link
-              href="/savings"
-              className={cn(
-                "block rounded-lg px-3 py-1.5 text-xs transition-colors",
-                pathname.startsWith("/savings")
-                  ? "bg-muted text-foreground font-medium"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              Savings Goals
-            </Link>
-            <Link
-              href="/finances"
-              className={cn(
-                "block rounded-lg px-3 py-1.5 text-xs transition-colors",
-                pathname.startsWith("/finances")
-                  ? "bg-muted text-foreground font-medium"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              Safe-Spend Audit
-            </Link>
-          </div>
-        </div>
-      </div>
-
-      {/* Bottom Tagline Card */}
-      <div className="space-y-3 p-4">
-        <div className="flex items-center justify-between lg:hidden">
-          <span className="text-xs text-muted-foreground">Appearance</span>
-          <ThemeToggle />
-        </div>
-        <div className="liquid-glass rounded-2xl p-3.5">
-          <div className="flex items-center gap-2 text-highlight">
-            <Scale className="h-3.5 w-3.5" />
-            <span className="text-[10px] font-semibold uppercase tracking-wider">
-              Payday Guard
-            </span>
-          </div>
-          <p className="mt-1.5 text-xs font-medium leading-snug text-foreground">
-            Clarity before payday.
-            <br />
-            <span className="text-muted-foreground">Calm, exact accounting.</span>
-          </p>
-        </div>
-      </div>
-    </div>
+  const drawerCtx = React.useMemo(
+    () => ({
+      openDrawer: () => setMobileNavOpen(true),
+      toggleSearch: () => setSearchOpen((v) => !v),
+    }),
+    [],
   );
 
   return (
-    <div className="flex h-[100dvh] overflow-hidden bg-background text-foreground">
-      {/* Zone 1: Left Sidebar (Desktop lg+) */}
-      <aside className="hidden w-60 shrink-0 border-r border-border lg:block">
-        {sidebarBody}
-      </aside>
-
-      {/* Mobile Full Navigation Drawer */}
-      {mobileNavOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden">
-          <div
-            className="fixed inset-0 bg-black/45 backdrop-blur-md dark:bg-black/80"
-            onClick={() => setMobileNavOpen(false)}
-          />
-          <aside className="fixed inset-y-0 left-0 w-64 border-r border-border bg-card pt-[env(safe-area-inset-top)] shadow-2xl dark:bg-neutral-950">
-            <div className="absolute right-3 top-4 mt-[env(safe-area-inset-top)]">
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8"
-                onClick={() => setMobileNavOpen(false)}
-                aria-label="Close navigation"
-              >
-                <X className="h-4 w-4" />
-              </Button>
-            </div>
-            {sidebarBody}
-          </aside>
-        </div>
-      )}
-
-      {/* Center Wrapper: Top Bar + Main Workspace + Right AI Panel */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Mobile Header (< lg) */}
-        <header className="flex min-h-14 shrink-0 items-center justify-between border-b border-border bg-background/90 px-4 pt-[env(safe-area-inset-top)] backdrop-blur-xl lg:hidden">
-          <div className="flex items-center gap-2.5">
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8 -ml-1 text-muted-foreground"
-              onClick={() => setMobileNavOpen(true)}
-              aria-label="Open navigation"
-            >
-              <Menu className="h-4 w-4" />
-            </Button>
-            <div className="flex items-center gap-2">
-              <BrandLogo size="sm" className="h-7 w-7 rounded-lg" />
-              <div className="leading-tight">
-                <p className="text-sm font-semibold tracking-tight text-foreground">
-                  Balancio
-                </p>
-                <p className="text-[10px] text-primary">AI Accountant</p>
-              </div>
+    <ShellDrawerContext.Provider value={drawerCtx}>
+      {/* Outer Studio Wrapper: Full-bleed on mobile phones (< sm), realistic centered Android Phone Simulator on Mac/Desktop (sm+) */}
+      <div className="flex h-[100dvh] w-full items-center justify-center overflow-hidden bg-[#E7ECE5] dark:bg-[#040B08] sm:p-4">
+        <div className="relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground sm:h-[852px] sm:max-h-[94dvh] sm:w-[404px] sm:rounded-[44px] sm:border-[10px] sm:border-[#18221E] sm:shadow-[0_30px_80px_-15px_rgba(11,48,36,0.32)]">
+          {/* Simulated Phone Dynamic Island / Notch Pill (Visible only on Desktop Simulator sm+) */}
+          <div className="hidden shrink-0 items-center justify-between bg-background px-6 pb-1 pt-2.5 text-[11px] font-semibold text-foreground sm:flex">
+            <span className="tabular-nums">9:41</span>
+            <div className="h-5 w-24 rounded-full bg-[#0D1512]" />
+            <div className="flex items-center gap-1.5 text-[10px]">
+              <span>5G</span>
+              <span className="inline-block h-2.5 w-5 rounded-[3px] border border-foreground/60 p-[1px]">
+                <span className="block h-full w-full rounded-[1px] bg-foreground" />
+              </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            {isDemo && (
+          {/* Subpage Mobile App Bar (Home & Analytics render their own bespoke headers matching the design) */}
+          {!isCustomHeaderPage && (
+            <header className="flex h-13 shrink-0 items-center justify-between px-4 pt-[max(0.35rem,env(safe-area-inset-top))]">
+              <div className="flex items-center gap-2">
+                <Link
+                  href="/"
+                  aria-label="Back to Home"
+                  className="flex h-9 w-9 items-center justify-center rounded-full bg-secondary text-foreground transition-colors hover:bg-secondary/80"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setMobileNavOpen(true)}
+                  aria-label="Open navigation"
+                  className="flex h-9 w-9 items-center justify-center rounded-full bg-secondary text-foreground transition-colors hover:bg-secondary/80"
+                >
+                  <Menu className="h-4 w-4" />
+                </button>
+              </div>
+
+              <p className="text-sm font-semibold tracking-tight text-foreground">
+                {resolvedTitle}
+              </p>
+
+              <div className="flex items-center gap-1.5">
+                <ThemeToggle />
+              </div>
+            </header>
+          )}
+
+          {/* Quick Search / Ask AI Bar (slides down when Search icon tapped) */}
+          {searchOpen && (
+            <div className="shrink-0 border-b border-border bg-card px-4 py-2.5">
+              <form onSubmit={handleSearchSubmit} className="relative flex items-center gap-2">
+                <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-muted-foreground" />
+                <input
+                  type="text"
+                  autoFocus
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder='Search ledger or ask AI (e.g. "Can I spend ₹2000?")'
+                  className="h-9 w-full rounded-full border border-border bg-secondary/70 pl-8 pr-3 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                />
+                <button
+                  type="button"
+                  onClick={() => setSearchOpen(false)}
+                  className="rounded-full p-1.5 text-muted-foreground hover:text-foreground"
+                  aria-label="Close search"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </form>
+            </div>
+          )}
+
+          {/* Compact Demo Banner */}
+          {isDemo && (
+            <div className="mx-4 mt-1.5 flex shrink-0 items-center justify-between rounded-full bg-[#E6EFE9] px-3 py-1 text-[11px] text-[#0E3B2E] dark:bg-emerald-950/70 dark:text-emerald-200">
+              <span className="font-medium">
+                <strong>DEMO MODE</strong> &bull; Sample INR data
+              </span>
               <button
                 type="button"
                 disabled={togglingDemo}
                 onClick={() => void handleExitDemo()}
-                className="rounded-full border border-highlight/40 bg-highlight/15 px-2.5 py-0.5 text-[10px] font-medium text-highlight"
+                className="font-semibold underline hover:opacity-80"
               >
-                Demo &bull; Exit
+                Exit
               </button>
-            )}
-            <Link
-              href="/settings"
-              aria-label="Profile and Settings"
-              className="liquid-glass-pill flex h-8 w-8 items-center justify-center rounded-full text-xs font-semibold text-foreground"
-            >
-              {userInitial}
-            </Link>
-          </div>
-        </header>
-
-        {/* Desktop Top Header Bar (lg+) */}
-        <header className="hidden h-16 shrink-0 items-center justify-between gap-3 border-b border-border bg-background/85 px-6 backdrop-blur-xl lg:flex">
-          <form
-            onSubmit={handleSearchSubmit}
-            className="relative max-w-xl flex-1"
-          >
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder='Search transactions, ask Balancio... (e.g. "How much did I spend today?")'
-              className="liquid-glass h-9 w-full rounded-xl pl-9 pr-3 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/50"
-            />
-          </form>
-
-          <div className="flex items-center gap-2">
-            {isDemo && (
-              <div className="flex items-center gap-1.5 rounded-full border border-highlight/35 bg-highlight/15 px-3 py-1 text-[11px] font-medium text-highlight">
-                <span>Demo Mode</span>
-                <button
-                  type="button"
-                  disabled={togglingDemo}
-                  onClick={() => void handleExitDemo()}
-                  className="underline hover:opacity-80"
-                >
-                  Exit
-                </button>
-              </div>
-            )}
-
-            <ThemeToggle />
-
-            {pathname !== "/ai" && (
-              <Button
-                variant={aiOpen ? "glass" : "outline"}
-                size="sm"
-                className="h-8 gap-1.5 px-3 text-xs"
-                onClick={() => setAiOpen(!aiOpen)}
-              >
-                <Sparkles className="h-3.5 w-3.5 text-highlight" />
-                <span>AI Accountant</span>
-              </Button>
-            )}
-
-            <Link
-              href="/settings"
-              className="liquid-glass-pill flex items-center gap-2 rounded-full px-2.5 py-1 text-xs font-medium text-foreground transition-all hover:border-foreground/25"
-            >
-              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-primary/20 text-primary">
-                <User className="h-3 w-3" />
-              </span>
-              <span className="max-w-[120px] truncate">{displayName}</span>
-            </Link>
-          </div>
-        </header>
-
-        {/* Explicit Demo Mode Banner */}
-        {isDemo && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-highlight/25 bg-highlight/10 px-4 py-1.5 text-[11px] text-highlight sm:px-6">
-            <span>
-              <strong>DEMO MODE:</strong> Sample INR data active. Your real ledger is untouched.
-            </span>
-            <Badge variant="warning" className="text-[10px]">
-              Sample Data Only
-            </Badge>
-          </div>
-        )}
-
-        {/* Body: Main Workspace + Docked Right AI Panel */}
-        <div className="flex min-h-0 flex-1 overflow-hidden">
-          <main className="min-w-0 flex-1 overflow-y-auto p-4 pb-28 sm:p-6 lg:pb-6">
-            <div className="mx-auto max-w-6xl space-y-4">
-              {error &&
-                pathname !== "/auth" &&
-                /authentication required|session expired|invalid authentication/i.test(
-                  error,
-                ) && (
-                  <div className="liquid-glass flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4 text-xs">
-                    <div>
-                      <p className="font-semibold text-foreground">
-                        Sign in required
-                      </p>
-                      <p className="text-muted-foreground">
-                        Your cloud ledger requires an active Supabase session.
-                      </p>
-                    </div>
-                    <Link href="/auth">
-                      <Button size="sm">Sign In</Button>
-                    </Link>
-                  </div>
-                )}
-              {children}
             </div>
+          )}
+
+          {/* Scrollable Mobile Screen Content */}
+          <main className="min-h-0 flex-1 overflow-y-auto px-4 pb-28 pt-2">
+            <div className="mx-auto w-full space-y-4">{children}</div>
           </main>
 
-          {/* Zone 3: Integrated AI Accountant Panel (Single instance: docked xl+, slide-over <xl, hidden on /ai) */}
-          {aiOpen && pathname !== "/ai" && (
-            <>
+          {/* Slide-Over Full App Menu Drawer (inside phone frame) */}
+          {mobileNavOpen && (
+            <div className="absolute inset-0 z-40">
               <div
-                className="fixed inset-0 z-40 bg-black/45 backdrop-blur-md dark:bg-black/80 xl:hidden"
+                className="absolute inset-0 bg-black/40 backdrop-blur-[2px]"
+                onClick={() => setMobileNavOpen(false)}
+              />
+              <aside className="absolute inset-y-0 left-0 flex w-72 max-w-[82%] flex-col justify-between border-r border-border bg-card p-4 pt-[max(1rem,env(safe-area-inset-top))] shadow-2xl">
+                <div className="space-y-4 overflow-y-auto">
+                  <div className="flex items-center justify-between border-b border-border pb-3">
+                    <div className="flex items-center gap-2.5">
+                      <BrandLogo size="sm" />
+                      <div>
+                        <p className="text-sm font-semibold tracking-tight text-foreground">
+                          Balancio
+                        </p>
+                        <p className="text-[10px] font-medium text-muted-foreground">
+                          On-Phone AI Accountant
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <ThemeToggle />
+                      <button
+                        type="button"
+                        onClick={() => setMobileNavOpen(false)}
+                        aria-label="Close navigation"
+                        className="flex h-8 w-8 items-center justify-center rounded-full bg-secondary text-foreground"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <nav className="space-y-1" aria-label="Primary navigation">
+                    {APP_DRAWER_ITEMS.map((item) => {
+                      const Icon = item.icon;
+                      const isActive =
+                        item.href === "/"
+                          ? pathname === "/"
+                          : pathname.startsWith(item.href);
+                      return (
+                        <Link
+                          key={item.href}
+                          href={item.href}
+                          className={cn(
+                            "flex items-center gap-3 rounded-2xl px-3 py-2.5 text-xs font-medium transition-colors",
+                            isActive
+                              ? "bg-[#0E3B2E] text-white"
+                              : "text-muted-foreground hover:bg-secondary hover:text-foreground",
+                          )}
+                        >
+                          <Icon
+                            className={cn(
+                              "h-4 w-4 shrink-0",
+                              isActive ? "text-emerald-300" : "text-muted-foreground",
+                            )}
+                          />
+                          <span className="truncate">{item.label}</span>
+                        </Link>
+                      );
+                    })}
+                  </nav>
+                </div>
+
+                <div className="rounded-2xl bg-[#EBF2EC] p-3 text-[11px] text-[#0E3B2E] dark:bg-emerald-950/60 dark:text-emerald-200">
+                  <div className="flex items-center justify-between font-semibold">
+                    <span className="flex items-center gap-1.5">
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>60 / 30 / 10 Rule</span>
+                    </span>
+                    <Badge variant="outline" className="border-current text-[9px]">
+                      Offline Vault
+                    </Badge>
+                  </div>
+                  <p className="mt-1 text-[10px] opacity-85">
+                    10% monthly savings protected before daily safe spend.
+                  </p>
+                </div>
+              </aside>
+            </div>
+          )}
+
+          {/* Slide-Up / Slide-Over AI Accountant Sheet (inside phone frame) */}
+          {aiOpen && pathname !== "/ai" && (
+            <div className="absolute inset-0 z-40">
+              <div
+                className="absolute inset-0 bg-black/40 backdrop-blur-[2px]"
                 onClick={() => setAiOpen(false)}
                 aria-hidden="true"
               />
-              <aside className="liquid-glass fixed inset-y-0 right-0 z-50 w-full max-w-sm border-l border-border shadow-2xl xl:static xl:z-auto xl:w-[360px] xl:max-w-none xl:shrink-0 xl:shadow-none">
+              <aside className="absolute inset-x-0 bottom-0 top-10 z-50 flex flex-col overflow-hidden rounded-t-3xl border-t border-border bg-card shadow-2xl">
                 <AIPanel onClose={() => setAiOpen(false)} />
               </aside>
-            </>
+            </div>
           )}
+
+          {/* Curved-Notch Bottom Navigation Bar */}
+          <CurvedBottomNav
+            aiOpen={aiOpen}
+            txModalOpen={txModalOpen}
+            onOpenAi={() => setAiOpen(true)}
+            onAddTransaction={() => openTxModal("expense")}
+          />
+
+          {/* Confirmation Toast */}
+          {toastMessage && (
+            <div
+              role="status"
+              className="absolute bottom-24 left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-full bg-[#0E3B2E] px-4 py-2 text-xs font-medium text-white shadow-xl"
+            >
+              {toastMessage}
+            </div>
+          )}
+
+          {/* Modals */}
+          <TransactionModal
+            open={txModalOpen}
+            onOpenChange={setTxModalOpen}
+            defaultType={txDefaultType}
+          />
+          <OnboardingModal
+            open={onboardingOpen}
+            onOpenChange={setOnboardingOpen}
+          />
         </div>
       </div>
-
-      {/* Mobile Curved-Notch Bottom Tab Bar (< lg) */}
-      <CurvedBottomNav
-        aiOpen={aiOpen}
-        txModalOpen={txModalOpen}
-        onOpenAi={() => setAiOpen(true)}
-        onAddTransaction={() => openTxModal("expense")}
-      />
-
-      {/* Confirmation Toast */}
-      {toastMessage && (
-        <div
-          role="status"
-          className="liquid-glass-pill fixed bottom-24 left-1/2 z-50 -translate-x-1/2 rounded-full px-4 py-2 text-xs font-medium text-foreground shadow-xl lg:bottom-6"
-        >
-          {toastMessage}
-        </div>
-      )}
-
-      {/* Global Modals */}
-      <TransactionModal
-        open={txModalOpen}
-        onOpenChange={setTxModalOpen}
-        defaultType={txDefaultType}
-      />
-      <OnboardingModal open={onboardingOpen} onOpenChange={setOnboardingOpen} />
-    </div>
+    </ShellDrawerContext.Provider>
   );
 }

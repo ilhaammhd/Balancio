@@ -19,28 +19,28 @@ import {
 import type { CategorySpendItem } from "@/lib/types";
 import { formatCurrency } from "@/lib/utils";
 
-const LIGHT_CHART_COLORS = [
-  "#778D7A", // Sage Green
-  "#D4C4A8", // Warm Sand
-  "#415A77", // Steel Blue
-  "#6885A6", // Light Steel
-  "#96A899", // Muted Sage
-  "#C86D6D", // Muted Red
+export const FOREST_LIGHT_PALETTE = [
+  "#0E3B2E", // Deep Forest Emerald
+  "#2D6A4F", // Pine Green
+  "#529471", // Fresh Sage
+  "#84B59F", // Soft Eucalyptus
+  "#B7D3C6", // Pale Mint
+  "#D4E2DC", // Mist Sage
 ];
 
-const DARK_MONO_CHART_COLORS = [
-  "#FAFAFA", // Pure White
-  "#D4D4D8", // Platinum
-  "#A1A1AA", // Silver Gray
-  "#71717A", // Zinc Gray
-  "#52525B", // Charcoal
-  "#3F3F46", // Deep Graphite
+export const FOREST_DARK_PALETTE = [
+  "#34D399", // Emerald Mint
+  "#10B981", // Emerald
+  "#6EE7B7", // Soft Mint
+  "#059669", // Deep Emerald
+  "#A7F3D0", // Pale Mint
+  "#047857", // Forest
 ];
 
 const TOOLTIP_STYLE = {
   backgroundColor: "hsl(var(--popover))",
   borderColor: "hsl(var(--border))",
-  borderRadius: "12px",
+  borderRadius: "14px",
   fontSize: "11px",
   color: "hsl(var(--popover-foreground))",
 };
@@ -53,8 +53,8 @@ export function BalanceSparkline({
   currencyCode: string;
 }) {
   const { resolvedTheme } = useTheme();
-  const isDark = resolvedTheme !== "light";
-  const strokeColor = isDark ? "#FAFAFA" : "#778D7A";
+  const isDark = resolvedTheme === "dark";
+  const strokeColor = isDark ? "#34D399" : "#0E3B2E";
 
   if (!data || data.length === 0) return null;
 
@@ -63,21 +63,24 @@ export function BalanceSparkline({
       <ResponsiveContainer width="100%" height="100%">
         <AreaChart data={data} margin={{ top: 4, right: 0, left: 0, bottom: 0 }}>
           <defs>
-            <linearGradient id="sageSpark" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={strokeColor} stopOpacity={isDark ? 0.3 : 0.42} />
+            <linearGradient id="forestSpark" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={strokeColor} stopOpacity={0.32} />
               <stop offset="100%" stopColor={strokeColor} stopOpacity={0.0} />
             </linearGradient>
           </defs>
           <Tooltip
             contentStyle={TOOLTIP_STYLE}
-            formatter={(val: number) => [formatCurrency(val, currencyCode), "Balance"]}
+            formatter={(val: number) => [
+              formatCurrency(val, currencyCode),
+              "Balance",
+            ]}
           />
           <Area
             type="monotone"
             dataKey="balance"
             stroke={strokeColor}
             strokeWidth={2.2}
-            fill="url(#sageSpark)"
+            fill="url(#forestSpark)"
             animationDuration={450}
           />
         </AreaChart>
@@ -89,29 +92,23 @@ export function BalanceSparkline({
 export function SpendingDonutChart({
   categories,
   totalSpent,
-  monthlyIncome,
   currencyCode,
+  centerLabel = "Total Spent",
 }: {
   categories: CategorySpendItem[];
   totalSpent: number;
-  monthlyIncome: number;
+  monthlyIncome?: number;
   currencyCode: string;
+  centerLabel?: string;
 }) {
   const { resolvedTheme } = useTheme();
   const palette =
-    resolvedTheme !== "light" ? DARK_MONO_CHART_COLORS : LIGHT_CHART_COLORS;
-
-  const spentPct =
-    monthlyIncome > 0
-      ? Math.min(999, Math.round((totalSpent / monthlyIncome) * 100))
-      : totalSpent > 0
-        ? 100
-        : 0;
+    resolvedTheme === "dark" ? FOREST_DARK_PALETTE : FOREST_LIGHT_PALETTE;
 
   if (categories.length === 0) {
     return (
-      <div className="flex h-44 items-center justify-center rounded-xl border border-dashed border-border text-xs text-muted-foreground">
-        No expenses recorded for this month yet.
+      <div className="flex h-44 items-center justify-center rounded-2xl border border-dashed border-border text-xs text-muted-foreground">
+        No expenses recorded for this period yet.
       </div>
     );
   }
@@ -119,22 +116,23 @@ export function SpendingDonutChart({
   const pieData = categories.slice(0, 6).map((c, idx) => ({
     name: c.category_name,
     value: Number.parseFloat(c.amount),
-    share: c.share_pct,
+    share: Math.round(Number.parseFloat(c.share_pct)),
     color: palette[idx % palette.length],
   }));
 
   return (
-    <div className="grid items-center gap-4 sm:grid-cols-12">
-      <div className="relative h-44 sm:col-span-5">
+    <div className="space-y-4">
+      <div className="relative mx-auto h-48 w-48">
         <ResponsiveContainer width="100%" height="100%">
           <PieChart>
             <Pie
               data={pieData}
               dataKey="value"
               nameKey="name"
-              innerRadius={50}
-              outerRadius={70}
-              paddingAngle={2}
+              innerRadius={60}
+              outerRadius={84}
+              paddingAngle={2.5}
+              cornerRadius={5}
               stroke="none"
               animationDuration={450}
             >
@@ -148,37 +146,35 @@ export function SpendingDonutChart({
             />
           </PieChart>
         </ResponsiveContainer>
-        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-          <span className="text-xl font-semibold tabular-nums text-foreground">
-            {spentPct}%
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-3 text-center">
+          <span className="font-sans text-lg font-bold tracking-tight tabular-nums text-foreground">
+            {formatCurrency(totalSpent, currencyCode)}
           </span>
-          <span className="text-[11px] text-muted-foreground">
-            {monthlyIncome > 0 ? "of income" : "spent"}
+          <span className="mt-0.5 text-[11px] text-muted-foreground">
+            {centerLabel}
           </span>
         </div>
       </div>
 
-      <div className="space-y-2.5 sm:col-span-7">
+      {/* 2-Column Clean Dot Legend Matching Mockup */}
+      <div className="grid grid-cols-2 gap-x-4 gap-y-2.5 pt-1">
         {pieData.map((item) => (
           <div
             key={item.name}
-            className="flex items-center justify-between text-xs"
+            className="flex items-center justify-between gap-2 text-xs"
           >
             <div className="flex min-w-0 items-center gap-2">
               <span
                 className="h-2.5 w-2.5 shrink-0 rounded-full"
                 style={{ backgroundColor: item.color }}
               />
-              <span className="truncate text-foreground">{item.name}</span>
-            </div>
-            <div className="flex shrink-0 items-center gap-3 font-mono tabular-nums">
-              <span className="font-semibold text-foreground">
-                {formatCurrency(item.value, currencyCode)}
-              </span>
-              <span className="w-10 text-right text-muted-foreground">
-                {Math.round(Number.parseFloat(item.share))}%
+              <span className="truncate text-muted-foreground">
+                {item.name}
               </span>
             </div>
+            <span className="shrink-0 font-semibold tabular-nums text-foreground">
+              {item.share}%
+            </span>
           </div>
         ))}
       </div>
@@ -217,7 +213,7 @@ export function UsageRing({ percent }: { percent: number }) {
         />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className="font-mono text-base font-semibold tabular-nums text-foreground">
+        <span className="text-base font-semibold tabular-nums text-foreground">
           {clamped}%
         </span>
         <span className="text-[10px] text-muted-foreground">Used</span>
@@ -234,22 +230,22 @@ export function IncomeVsExpensesChart({
   currencyCode: string;
 }) {
   const { resolvedTheme } = useTheme();
-  const isDark = resolvedTheme !== "light";
-  const incomeFill = isDark ? "#FAFAFA" : "#778D7A";
-  const expenseFill = isDark ? "#52525B" : "#415A77";
+  const isDark = resolvedTheme === "dark";
+  const incomeFill = isDark ? "#34D399" : "#0E3B2E";
+  const expenseFill = isDark ? "#1E4D3B" : "#9BB5A8";
 
   if (!data || data.length === 0) {
     return (
-      <div className="flex h-48 items-center justify-center rounded-xl border border-dashed border-border text-xs text-muted-foreground">
+      <div className="flex h-44 items-center justify-center rounded-2xl border border-dashed border-border text-xs text-muted-foreground">
         Record income or expenses to view monthly cashflow trends.
       </div>
     );
   }
 
   return (
-    <div className="h-48 w-full">
+    <div className="h-44 w-full">
       <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={data} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
+        <BarChart data={data} margin={{ top: 8, right: 4, left: -16, bottom: 0 }}>
           <CartesianGrid
             strokeDasharray="3 3"
             stroke="hsl(var(--border))"
@@ -262,7 +258,7 @@ export function IncomeVsExpensesChart({
             tickLine={false}
           />
           <YAxis
-            tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))" }}
+            tick={{ fontSize: 10, fill: "hsl(var(--muted-foreground))" }}
             axisLine={false}
             tickLine={false}
           />

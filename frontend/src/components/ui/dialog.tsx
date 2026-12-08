@@ -35,22 +35,22 @@ export function Dialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4"
+      className="absolute inset-0 z-50 flex items-end justify-center p-0"
       role="dialog"
       aria-modal="true"
       aria-labelledby="dialog-title"
     >
       <div
-        className="fixed inset-0 bg-black/45 backdrop-blur-md transition-opacity dark:bg-black/80"
+        className="absolute inset-0 bg-black/45 backdrop-blur-[2px] transition-opacity"
         onClick={() => onOpenChange(false)}
       />
       <div
         className={cn(
-          "liquid-glass relative z-10 max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-t-3xl p-6 text-foreground shadow-2xl transition-all duration-200 sm:rounded-2xl",
+          "liquid-glass relative z-10 max-h-[88%] w-full overflow-y-auto rounded-t-3xl p-5 text-foreground shadow-2xl transition-all duration-200",
           className,
         )}
       >
-        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-foreground/20 sm:hidden" />
+        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-foreground/20" />
         <div className="flex items-start justify-between gap-4 pb-4">
           <div>
             <h2 id="dialog-title" className="text-base font-semibold tracking-tight">

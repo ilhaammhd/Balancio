@@ -23,8 +23,8 @@ export const viewport: Viewport = {
   maximumScale: 1,
   viewportFit: "cover",
   themeColor: [
-    { media: "(prefers-color-scheme: dark)", color: "#080808" },
-    { media: "(prefers-color-scheme: light)", color: "#F8FAFC" },
+    { media: "(prefers-color-scheme: light)", color: "#F6F7F4" },
+    { media: "(prefers-color-scheme: dark)", color: "#081510" },
   ],
 };
 
@@ -72,8 +72,9 @@ export default function RootLayout({
       <body className="min-h-screen font-sans">
         <ThemeProvider
           attribute="class"
-          defaultTheme="dark"
-          enableSystem
+          defaultTheme="light"
+          storageKey="balancio-forest-theme"
+          enableSystem={false}
           disableTransitionOnChange
         >
           <PwaProvider>

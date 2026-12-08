@@ -51,8 +51,8 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
     if (win.Capacitor?.isNativePlatform?.()) {
       void import("@capacitor/status-bar")
         .then(async ({ StatusBar, Style }) => {
-          await StatusBar.setBackgroundColor({ color: "#080808" }).catch(() => undefined);
-          await StatusBar.setStyle({ style: Style.Dark }).catch(() => undefined);
+          await StatusBar.setBackgroundColor({ color: "#F6F7F4" }).catch(() => undefined);
+          await StatusBar.setStyle({ style: Style.Light }).catch(() => undefined);
         })
         .catch(() => undefined);
 

@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BarChart3, Bot, Home, Plus, Settings } from "lucide-react";
+import { BarChart3, Bot, Home, Plus, User } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface CurvedBottomNavProps {
@@ -15,6 +15,7 @@ interface CurvedBottomNavProps {
 
 interface TabDef {
   key: string;
+  label: string;
   ariaLabel: string;
   href?: string;
   onClick?: () => void;
@@ -22,13 +23,13 @@ interface TabDef {
 }
 
 const TOP_OFFSET = 18;
-const BAR_HEIGHT = 60;
-const SVG_HEIGHT = TOP_OFFSET + BAR_HEIGHT; // 78
-const CORNER_R = 16;
-const SIDE_PAD = 22;
+const BAR_HEIGHT = 64;
+const SVG_HEIGHT = TOP_OFFSET + BAR_HEIGHT; // 82
+const CORNER_R = 20;
+const SIDE_PAD = 18;
 const NOTCH_HALF_W = 37;
 const NOTCH_DEPTH = 33;
-const ORB_SIZE = 44;
+const ORB_SIZE = 46;
 
 function buildNotchedBarPath(width: number, cx: number): string {
   const w = Math.max(260, width);
@@ -64,7 +65,7 @@ export function CurvedBottomNav({
 }: CurvedBottomNavProps) {
   const pathname = usePathname();
   const containerRef = React.useRef<HTMLDivElement | null>(null);
-  const [width, setWidth] = React.useState(380);
+  const [width, setWidth] = React.useState(376);
 
   const activeIndex = React.useMemo(() => {
     if (txModalOpen) return 2;
@@ -116,7 +117,6 @@ export function CurvedBottomNav({
 
     const step = (now: number) => {
       const elapsed = Math.min(1, (now - t0) / duration);
-      // Smooth cubic ease-out
       const eased = 1 - Math.pow(1 - elapsed, 3);
       const current = start + (target - start) * eased;
       animRef.current = current;
@@ -131,30 +131,34 @@ export function CurvedBottomNav({
   }, [activeIndex]);
 
   const tabs: TabDef[] = [
-    { key: "home", ariaLabel: "Home", href: "/", icon: Home },
+    { key: "home", label: "Home", ariaLabel: "Home", href: "/", icon: Home },
     {
       key: "analytics",
+      label: "Analytics",
       ariaLabel: "Analytics",
       href: "/analytics",
       icon: BarChart3,
     },
     {
       key: "add",
+      label: "Add",
       ariaLabel: "Add Transaction",
       onClick: onAddTransaction,
       icon: Plus,
     },
     {
       key: "ai",
+      label: "AI",
       ariaLabel: "AI Accountant",
       onClick: onOpenAi,
       icon: Bot,
     },
     {
       key: "settings",
+      label: "Profile",
       ariaLabel: "Profile",
       href: "/settings",
-      icon: Settings,
+      icon: User,
     },
   ];
 
@@ -164,33 +168,33 @@ export function CurvedBottomNav({
   const ActiveIcon = tabs[activeIndex]?.icon || Home;
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-2.5 z-30 px-3.5 pb-[env(safe-area-inset-bottom)] lg:hidden">
+    <div className="pointer-events-none absolute inset-x-0 bottom-2 z-30 px-3 pb-[env(safe-area-inset-bottom)]">
       <nav
         aria-label="Mobile bottom navigation"
-        className="pointer-events-auto relative mx-auto max-w-md select-none"
+        className="pointer-events-auto relative mx-auto w-full select-none"
         style={{ height: `${SVG_HEIGHT}px` }}
       >
         <div ref={containerRef} className="relative h-full w-full">
-          {/* Curved Liquid Notch SVG Bar */}
+          {/* Curved Liquid Notch SVG Bar (Crisp White Card in Light Mode, Forest Dark in Dark Mode) */}
           <svg
             width={width}
             height={SVG_HEIGHT}
             viewBox={`0 0 ${width} ${SVG_HEIGHT}`}
             fill="none"
-            className="pointer-events-none absolute inset-0 h-full w-full drop-shadow-[0_14px_28px_rgba(0,0,0,0.45)]"
+            className="pointer-events-none absolute inset-0 h-full w-full drop-shadow-[0_10px_24px_rgba(14,59,46,0.13)]"
             aria-hidden="true"
           >
             <path
               d={pathD}
-              className="fill-[#0A0A0C] stroke-black/10 dark:fill-[#141417] dark:stroke-white/25"
-              strokeWidth="1.35"
+              className="fill-white stroke-[#E4EAE2] dark:fill-[#0F241C] dark:stroke-white/15"
+              strokeWidth="1.25"
             />
           </svg>
 
-          {/* Floating Active Circle Inside the Curved Dip */}
+          {/* Deep Forest Emerald Floating Active Circle Inside the Curved Dip */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute flex items-center justify-center rounded-full bg-[#0A0A0C] text-white shadow-[0_8px_20px_rgba(0,0,0,0.45)] dark:bg-[#0B0B0D] dark:ring-2 dark:ring-white/85"
+            className="pointer-events-none absolute flex items-center justify-center rounded-full bg-[#0E3B2E] text-white shadow-[0_10px_22px_rgba(14,59,46,0.38)] dark:bg-[#1E6B52] dark:ring-2 dark:ring-white/25"
             style={{
               width: `${ORB_SIZE}px`,
               height: `${ORB_SIZE}px`,
@@ -206,7 +210,7 @@ export function CurvedBottomNav({
             />
           </div>
 
-          {/* Interactive Tab Targets Spanning Full Height (including raised orb) */}
+          {/* Interactive Tab Targets */}
           <div
             className="absolute inset-0 grid grid-cols-5"
             style={{
@@ -218,18 +222,27 @@ export function CurvedBottomNav({
               const Icon = tab.icon;
               const isSelected = idx === activeIndex;
               const inner = (
-                <>
+                <span className="flex flex-col items-center justify-end gap-0.5">
                   <Icon
                     className={cn(
-                      "h-5 w-5 transition-all duration-200",
+                      "h-[18px] w-[18px] transition-all duration-200",
                       isSelected
                         ? "scale-75 opacity-0"
-                        : "scale-100 text-white/75 opacity-100 hover:text-white",
+                        : "scale-100 text-[#687D73] opacity-100 hover:text-[#0E3B2E] dark:text-white/65 dark:hover:text-white",
                       idx === 2 && "stroke-[2.4]",
                     )}
                   />
-                  <span className="sr-only">{tab.ariaLabel}</span>
-                </>
+                  <span
+                    className={cn(
+                      "text-[10px] font-medium leading-none transition-colors",
+                      isSelected
+                        ? "font-semibold text-[#0E3B2E] dark:text-emerald-300"
+                        : "text-[#7A8D84] dark:text-white/55",
+                    )}
+                  >
+                    {tab.label}
+                  </span>
+                </span>
               );
 
               if (tab.href) {
@@ -239,7 +252,7 @@ export function CurvedBottomNav({
                     href={tab.href}
                     aria-label={tab.ariaLabel}
                     aria-current={isSelected ? "page" : undefined}
-                    className="flex h-full w-full items-end justify-center pb-[20px] focus:outline-none"
+                    className="flex h-full w-full items-end justify-center pb-2.5 focus:outline-none"
                   >
                     {inner}
                   </Link>
@@ -252,7 +265,7 @@ export function CurvedBottomNav({
                   type="button"
                   aria-label={tab.ariaLabel}
                   onClick={tab.onClick}
-                  className="flex h-full w-full items-end justify-center pb-[20px] focus:outline-none"
+                  className="flex h-full w-full items-end justify-center pb-2.5 focus:outline-none"
                 >
                   {inner}
                 </button>

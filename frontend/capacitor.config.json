@@ -2,14 +2,14 @@
   "appId": "com.balancio.app",
   "appName": "Balancio",
   "webDir": "out",
-  "backgroundColor": "#080808",
+  "backgroundColor": "#F6F7F4",
   "android": {
-    "backgroundColor": "#080808"
+    "backgroundColor": "#F6F7F4"
   },
   "plugins": {
     "StatusBar": {
-      "style": "DARK",
-      "backgroundColor": "#080808",
+      "style": "LIGHT",
+      "backgroundColor": "#F6F7F4",
       "overlaysWebView": false
     }
   }
