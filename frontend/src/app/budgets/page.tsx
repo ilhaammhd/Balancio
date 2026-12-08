@@ -3,9 +3,9 @@
 import * as React from "react";
 import {
   AlertTriangle,
+  Bot,
   Check,
   Plus,
-  Sparkles,
   Trash2,
   TrendingUp,
 } from "lucide-react";
@@ -169,7 +169,7 @@ export default function BudgetsPage() {
                 )
               }
             >
-              <Sparkles className="h-3.5 w-3.5 text-highlight" />
+              <Bot className="h-3.5 w-3.5 text-foreground" />
               Ask AI Advisor
             </Button>
             <Button
@@ -190,7 +190,7 @@ export default function BudgetsPage() {
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="space-y-1">
                   <div className="flex items-center gap-2">
-                    <Sparkles className="h-4 w-4 text-highlight" />
+                    <TrendingUp className="h-4 w-4 text-foreground" />
                     <CardTitle>AI Spend &amp; Invest Blueprint</CardTitle>
                     <Badge variant="outline" className="font-mono text-[10px]">
                       {plan.period_month}

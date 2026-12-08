@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { Download, Lock, LogOut, RotateCcw, Sparkles } from "lucide-react";
+import { Bot, Download, Lock, LogOut, RotateCcw } from "lucide-react";
 import { useTheme } from "next-themes";
 import { useFinance } from "@/components/finance/finance-provider";
 import { AppShell } from "@/components/layout/app-shell";
@@ -325,7 +325,7 @@ export default function SettingsPage() {
             <Card>
               <CardHeader>
                 <CardTitle className="flex items-center gap-2 text-sm">
-                  <Sparkles className="h-4 w-4 text-highlight" />
+                  <Bot className="h-4 w-4 text-foreground" />
                   <span>AI Accountant Configuration</span>
                 </CardTitle>
               </CardHeader>

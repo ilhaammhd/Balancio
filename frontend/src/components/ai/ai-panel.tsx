@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Check, Loader2, Menu, Send, Sparkles, User, X } from "lucide-react";
+import { Check, Loader2, Menu, Send, User, X } from "lucide-react";
 import Link from "next/link";
 import { FormattedAiMessage } from "@/components/ai/formatted-ai-message";
 import { useFinance } from "@/components/finance/finance-provider";
@@ -252,9 +252,7 @@ export function AIPanel({
                 )}
               >
                 {!isUser && (
-                  <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-border bg-primary/15 text-primary">
-                    <Sparkles className="h-3.5 w-3.5" />
-                  </div>
+                  <BrandLogo size="sm" className="mt-0.5 h-6 w-6 rounded-lg" />
                 )}
                 <div
                   className={cn(

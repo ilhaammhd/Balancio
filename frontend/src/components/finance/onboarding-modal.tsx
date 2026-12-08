@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { CalendarDays, Check, Plus, Sparkles, Trash2 } from "lucide-react";
+import { CalendarDays, Check, Plus, Trash2 } from "lucide-react";
 import { useFinance } from "@/components/finance/finance-provider";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -522,7 +522,6 @@ export function OnboardingModal({ open, onOpenChange }: OnboardingModalProps) {
         {/* Live Plain-English Summary Preview */}
         <div className="rounded-xl border border-primary/35 bg-card p-3.5 text-xs">
           <div className="flex items-center gap-1.5 font-semibold text-foreground">
-            <Sparkles className="h-3.5 w-3.5 text-highlight" />
             <span>Your Live Safe-to-Spend Preview</span>
           </div>
           <div className="mt-2 grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">

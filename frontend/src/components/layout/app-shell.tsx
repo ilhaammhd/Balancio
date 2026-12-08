@@ -17,7 +17,6 @@ import {
   Search,
   Settings,
   SlidersHorizontal,
-  Sparkles,
   X,
 } from "lucide-react";
 import { AIPanel } from "@/components/ai/ai-panel";
@@ -333,7 +332,7 @@ export function AppShell({ children }: AppShellProps) {
                 <div className="rounded-2xl bg-[#EBF2EC] p-3 text-[11px] text-[#0E3B2E] dark:border dark:border-white/15 dark:bg-[#161616] dark:text-white">
                   <div className="flex items-center justify-between font-semibold">
                     <span className="flex items-center gap-1.5">
-                      <Sparkles className="h-3.5 w-3.5" />
+                      <Scale className="h-3.5 w-3.5" />
                       <span>60 / 30 / 10 Rule</span>
                     </span>
                     <Badge variant="outline" className="border-current text-[9px]">
