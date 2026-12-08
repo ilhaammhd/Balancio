@@ -7,6 +7,7 @@ import { useTheme } from "next-themes";
 import { useFinance } from "@/components/finance/finance-provider";
 import { AppShell } from "@/components/layout/app-shell";
 import { InstallAppCard } from "@/components/pwa/install-app-card";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -33,7 +34,7 @@ const CURRENCIES = [
 
 export default function SettingsPage() {
   const { dashboard, notifyDataMutated, setOnboardingOpen } = useFinance();
-  const { setTheme } = useTheme();
+  const { theme, setTheme } = useTheme();
   const profile = dashboard?.profile;
 
   const [fullName, setFullName] = React.useState("");
@@ -82,6 +83,12 @@ export default function SettingsPage() {
     setThemePref(profile.theme || "dark");
   }, [profile]);
 
+  React.useEffect(() => {
+    if (theme === "dark" || theme === "light" || theme === "system") {
+      setThemePref(theme);
+    }
+  }, [theme]);
+
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
@@ -125,18 +132,21 @@ export default function SettingsPage() {
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-xl font-semibold tracking-tight">Settings</h1>
+            <h1 className="text-xl font-semibold tracking-tight">Profile</h1>
             <p className="text-xs text-muted-foreground">
-              Profile, currency, salary schedule, theme, AI status, and Demo Mode controls.
+              Theme mode, salary schedule, currency, AI keys, and on-phone vault settings.
             </p>
           </div>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setOnboardingOpen(true)}
-          >
-            Open Quick Money Setup
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <ThemeToggle />
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setOnboardingOpen(true)}
+            >
+              Quick Money Setup
+            </Button>
+          </div>
         </div>
 
         <div className="grid gap-6 lg:grid-cols-12">
@@ -272,11 +282,15 @@ export default function SettingsPage() {
                     </label>
                     <select
                       value={themePref}
-                      onChange={(e) =>
-                        setThemePref(
-                          e.target.value as "dark" | "light" | "system",
-                        )
-                      }
+                      onChange={(e) => {
+                        const next = e.target.value as
+                          | "dark"
+                          | "light"
+                          | "system";
+                        setThemePref(next);
+                        setTheme(next);
+                        void api.updateProfile({ theme: next }).catch(() => {});
+                      }}
                       className="flex h-9 w-full rounded-lg border border-input bg-background/80 px-3 text-xs"
                     >
                       <option value="dark">Dark (Black &amp; White)</option>

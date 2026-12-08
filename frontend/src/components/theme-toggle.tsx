@@ -4,6 +4,7 @@ import * as React from "react";
 import { Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
+import { api } from "@/lib/api";
 
 export function ThemeToggle() {
   const { resolvedTheme, setTheme } = useTheme();
@@ -18,33 +19,39 @@ export function ThemeToggle() {
       <Button
         variant="outline"
         size="sm"
-        className="h-8 w-8 px-0"
+        className="h-8 gap-2 rounded-full px-3 text-xs font-medium"
         aria-label="Toggle theme"
       >
-        <Sun className="h-4 w-4 opacity-50" />
+        <Sun className="h-3.5 w-3.5 opacity-50" />
+        <span>Theme</span>
       </Button>
     );
   }
 
   const isDark = resolvedTheme === "dark";
+  const nextTheme = isDark ? "light" : "dark";
 
   return (
     <Button
+      type="button"
       variant="outline"
       size="sm"
-      className="h-8 gap-2 px-2.5 text-xs font-medium"
-      onClick={() => setTheme(isDark ? "light" : "dark")}
-      aria-label={`Switch to ${isDark ? "light" : "dark"} mode`}
+      className="h-8 gap-2 rounded-full px-3 text-xs font-medium"
+      onClick={() => {
+        setTheme(nextTheme);
+        void api.updateProfile({ theme: nextTheme }).catch(() => {});
+      }}
+      aria-label={`Switch to ${nextTheme} mode`}
     >
       {isDark ? (
         <>
           <Sun className="h-3.5 w-3.5 text-foreground" />
-          <span className="hidden sm:inline">Light</span>
+          <span>Light</span>
         </>
       ) : (
         <>
           <Moon className="h-3.5 w-3.5 text-foreground" />
-          <span className="hidden sm:inline">Dark</span>
+          <span>Dark</span>
         </>
       )}
     </Button>

@@ -25,7 +25,6 @@ import { useFinance } from "@/components/finance/finance-provider";
 import { OnboardingModal } from "@/components/finance/onboarding-modal";
 import { TransactionModal } from "@/components/finance/transaction-modal";
 import { CurvedBottomNav } from "@/components/layout/curved-bottom-nav";
-import { ThemeToggle } from "@/components/theme-toggle";
 import { Badge } from "@/components/ui/badge";
 import { BrandLogo } from "@/components/ui/brand-logo";
 import { api } from "@/lib/api";
@@ -58,7 +57,7 @@ const PAGE_TITLES: Record<string, string> = {
   "/savings": "Savings Goals",
   "/finances": "Safe-Spend Audit",
   "/ai": "Balancio AI",
-  "/settings": "Settings",
+  "/settings": "Profile",
   "/auth": "Vault & Account",
 };
 
@@ -198,9 +197,7 @@ export function AppShell({ children }: AppShellProps) {
                 {resolvedTitle}
               </p>
 
-              <div className="flex items-center gap-1.5">
-                <ThemeToggle />
-              </div>
+              <div className="w-[76px]" />
             </header>
           )}
 
@@ -273,7 +270,6 @@ export function AppShell({ children }: AppShellProps) {
                       </div>
                     </div>
                     <div className="flex items-center gap-1">
-                      <ThemeToggle />
                       <button
                         type="button"
                         onClick={() => setMobileNavOpen(false)}

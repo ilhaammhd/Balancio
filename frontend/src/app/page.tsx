@@ -29,7 +29,6 @@ import {
 } from "lucide-react";
 import { useFinance } from "@/components/finance/finance-provider";
 import { AppShell, useMobileShell } from "@/components/layout/app-shell";
-import { ThemeToggle } from "@/components/theme-toggle";
 import { BrandLogo } from "@/components/ui/brand-logo";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
@@ -213,7 +212,7 @@ function HomeContent() {
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-0.5 rounded-full border border-border bg-card px-1.5 py-1 shadow-sm">
+        <div className="flex shrink-0 items-center gap-1 rounded-full border border-border bg-card px-1.5 py-1 shadow-sm">
           <button
             type="button"
             onClick={toggleSearch}
@@ -222,7 +221,6 @@ function HomeContent() {
           >
             <Search className="h-4 w-4" />
           </button>
-          <ThemeToggle />
           <button
             type="button"
             onClick={() => setAiOpen(true)}
