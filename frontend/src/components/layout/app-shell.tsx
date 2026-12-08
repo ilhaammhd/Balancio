@@ -28,6 +28,7 @@ import { TransactionModal } from "@/components/finance/transaction-modal";
 import { usePwa } from "@/components/pwa/pwa-provider";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Badge } from "@/components/ui/badge";
+import { BrandLogo } from "@/components/ui/brand-logo";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -117,9 +118,7 @@ export function AppShell({ children }: AppShellProps) {
       <div>
         {/* Balancio Brand Mark & Wordmark */}
         <div className="flex h-16 items-center gap-3 border-b border-border px-5">
-          <div className="liquid-glass-pill flex h-9 w-9 items-center justify-center rounded-xl text-highlight">
-            <Scale className="h-4 w-4" />
-          </div>
+          <BrandLogo size="md" />
           <div className="min-w-0">
             <p className="truncate text-base font-semibold tracking-tight text-foreground">
               Balancio
@@ -274,9 +273,7 @@ export function AppShell({ children }: AppShellProps) {
               <Menu className="h-4 w-4" />
             </Button>
             <div className="flex items-center gap-2">
-              <div className="liquid-glass-pill flex h-7 w-7 items-center justify-center rounded-lg text-highlight">
-                <Scale className="h-3.5 w-3.5" />
-              </div>
+              <BrandLogo size="sm" className="h-7 w-7 rounded-lg" />
               <div className="leading-tight">
                 <p className="text-sm font-semibold tracking-tight text-foreground">
                   Balancio

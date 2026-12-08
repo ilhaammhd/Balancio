@@ -7,6 +7,7 @@ import { Lock, LogOut, ShieldCheck } from "lucide-react";
 import { useFinance } from "@/components/finance/finance-provider";
 import { AppShell } from "@/components/layout/app-shell";
 import { Badge } from "@/components/ui/badge";
+import { BrandLogo } from "@/components/ui/brand-logo";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -93,9 +94,12 @@ export default function AuthPage() {
         <Card>
           <CardHeader>
             <div className="flex items-center justify-between">
-              <Badge variant={supabaseReady ? "default" : "outline"}>
-                {supabaseReady ? "Supabase Auth Active" : "Local Single-User Mode"}
-              </Badge>
+              <div className="flex items-center gap-2.5">
+                <BrandLogo size="sm" />
+                <Badge variant={supabaseReady ? "default" : "outline"}>
+                  {supabaseReady ? "Supabase Auth Active" : "Local Single-User Mode"}
+                </Badge>
+              </div>
               <Lock className="h-4 w-4 text-highlight" />
             </div>
             <CardTitle className="pt-2 text-lg">

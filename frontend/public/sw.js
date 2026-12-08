@@ -1,11 +1,12 @@
-const CACHE_NAME = "balancio-pwa-v1";
+const CACHE_NAME = "balancio-pwa-v2";
 const PRECACHE_URLS = [
   "/offline",
   "/manifest.webmanifest",
+  "/icons/logo.png",
+  "/icons/favicon.png",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
   "/icons/apple-touch-icon.png",
-  "/icons/icon.svg",
 ];
 
 self.addEventListener("install", (event) => {

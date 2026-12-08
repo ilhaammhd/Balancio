@@ -1,9 +1,10 @@
 "use client";
 
 import * as React from "react";
-import { CheckCircle2, Download, Share, Smartphone } from "lucide-react";
+import { CheckCircle2, Download, Share } from "lucide-react";
 import { usePwa } from "@/components/pwa/pwa-provider";
 import { Badge } from "@/components/ui/badge";
+import { BrandLogo } from "@/components/ui/brand-logo";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -30,8 +31,8 @@ export function InstallAppCard() {
     <Card>
       <CardHeader>
         <div className="flex items-center justify-between gap-2">
-          <CardTitle className="flex items-center gap-2 text-sm">
-            <Smartphone className="h-4 w-4 text-highlight" />
+          <CardTitle className="flex items-center gap-2.5 text-sm">
+            <BrandLogo size="xs" />
             <span>Mobile App (iPhone &amp; Android)</span>
           </CardTitle>
           <Badge variant={isStandalone ? "default" : "outline"}>

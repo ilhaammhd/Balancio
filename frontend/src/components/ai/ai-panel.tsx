@@ -4,6 +4,7 @@ import * as React from "react";
 import { Check, Loader2, Send, Sparkles, User, X } from "lucide-react";
 import { useFinance } from "@/components/finance/finance-provider";
 import { Badge } from "@/components/ui/badge";
+import { BrandLogo } from "@/components/ui/brand-logo";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import type { AIMessage, AIStatus } from "@/lib/types";
@@ -144,9 +145,7 @@ export function AIPanel({ onClose }: { onClose?: () => void }) {
       {/* Panel Header */}
       <div className="flex items-center justify-between border-b border-border px-4 py-3.5">
         <div className="flex items-center gap-2.5">
-          <div className="liquid-glass-pill flex h-8 w-8 items-center justify-center rounded-xl text-highlight">
-            <Sparkles className="h-4 w-4" />
-          </div>
+          <BrandLogo size="sm" />
           <div>
             <p className="text-sm font-semibold tracking-tight text-foreground">
               Balancio AI

@@ -1,19 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { Scale, WifiOff } from "lucide-react";
+import { WifiOff } from "lucide-react";
+import { BrandLogo } from "@/components/ui/brand-logo";
 import { Button } from "@/components/ui/button";
 
 export default function OfflinePage() {
   return (
     <div className="flex min-h-screen flex-col items-center justify-center bg-background px-6 text-center text-foreground">
       <div className="liquid-glass max-w-sm space-y-4 rounded-2xl p-6">
-        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-border bg-card">
-          <WifiOff className="h-5 w-5 text-foreground" />
+        <div className="flex items-center justify-center">
+          <BrandLogo size="lg" />
         </div>
         <div className="space-y-1.5">
           <div className="flex items-center justify-center gap-1.5 text-xs font-medium text-muted-foreground">
-            <Scale className="h-3.5 w-3.5" />
+            <WifiOff className="h-3.5 w-3.5" />
             <span>Balancio Mobile</span>
           </div>
           <h1 className="text-lg font-semibold tracking-tight">
