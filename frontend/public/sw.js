@@ -1,4 +1,4 @@
-const CACHE_NAME = "balancio-pwa-v2";
+const CACHE_NAME = "balancio-pwa-v3";
 const PRECACHE_URLS = [
   "/offline",
   "/manifest.webmanifest",

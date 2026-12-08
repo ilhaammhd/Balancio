@@ -17,7 +17,7 @@ export function BrandLogo({ size = "md", className }: BrandLogoProps) {
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img
-      src="/icons/logo.png"
+      src="/icons/logo.png?v=2"
       alt="Balancio"
       width={64}
       height={64}

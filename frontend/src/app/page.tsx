@@ -30,6 +30,7 @@ import {
 import { useFinance } from "@/components/finance/finance-provider";
 import { AppShell, useMobileShell } from "@/components/layout/app-shell";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { BrandLogo } from "@/components/ui/brand-logo";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import type { Transaction } from "@/lib/types";
@@ -197,16 +198,19 @@ function HomeContent() {
 
   return (
     <div className="space-y-4 pt-1">
-      {/* Top Greeting Bar Matching Mockup */}
+      {/* Top Greeting Bar Matching Mockup + Main Balancio Logo */}
       <div className="flex items-center justify-between gap-3 pt-[env(safe-area-inset-top)]">
-        <div className="min-w-0">
-          <h1 className="truncate text-lg font-bold tracking-tight text-foreground">
-            {greetingByHour()}
-            {profile?.full_name ? `, ${profile.full_name}` : ""}
-          </h1>
-          <p className="truncate text-xs text-muted-foreground">
-            Let&apos;s build your brighter future
-          </p>
+        <div className="flex min-w-0 items-center gap-2.5">
+          <BrandLogo size="sm" className="h-9 w-9 rounded-xl" />
+          <div className="min-w-0">
+            <h1 className="truncate text-base font-bold tracking-tight text-foreground">
+              {greetingByHour()}
+              {profile?.full_name ? `, ${profile.full_name}` : ""}
+            </h1>
+            <p className="truncate text-[11px] text-muted-foreground">
+              Let&apos;s build your brighter future
+            </p>
+          </div>
         </div>
 
         <div className="flex shrink-0 items-center gap-0.5 rounded-full border border-border bg-card px-1.5 py-1 shadow-sm">
