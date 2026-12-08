@@ -1,0 +1,1408 @@
+import {
+  advanceCommitmentDueDate,
+  calculateFinancialSnapshot,
+  fromCents,
+  generateSpendingAndInvestmentPlan,
+  parsePeriodMonth,
+  toCents,
+  todayIsoDate,
+} from "@/lib/on-device/financial-engine";
+import type {
+  AIConversation,
+  AIMessage,
+  Budget,
+  BudgetStatusItem,
+  Category,
+  CategorySpendItem,
+  Commitment,
+  DashboardData,
+  IncomeRecord,
+  MonthlyReportPoint,
+  PendingActionPayload,
+  Profile,
+  ReportsData,
+  SavingsContribution,
+  SavingsGoal,
+  SmartFinancialPlan,
+  Transaction,
+} from "@/lib/types";
+
+const STORAGE_KEY = "balancio_vault_v1";
+const IDB_NAME = "balancio_native_idb";
+const IDB_STORE = "vault";
+
+export interface OnDeviceVault {
+  version: number;
+  profile: Profile;
+  demo_starting_balance: string;
+  categories: Category[];
+  transactions: Transaction[];
+  income_records: IncomeRecord[];
+  budgets: Budget[];
+  commitments: Commitment[];
+  savings_goals: SavingsGoal[];
+  savings_contributions: SavingsContribution[];
+  ai_conversations: AIConversation[];
+  ai_messages: AIMessage[];
+}
+
+const DEFAULT_CATEGORIES_SEED: Array<{
+  name: string;
+  kind: "expense" | "income" | "both";
+  color: string;
+  icon: string;
+}> = [
+  { name: "Salary", kind: "income", color: "#10B981", icon: "wallet" },
+  { name: "Other Income", kind: "income", color: "#34D399", icon: "plus-circle" },
+  { name: "Food", kind: "expense", color: "#EC4899", icon: "utensils" },
+  { name: "Travel", kind: "expense", color: "#8B5CF6", icon: "car" },
+  { name: "Shopping", kind: "expense", color: "#6366F1", icon: "shopping-bag" },
+  { name: "Bills", kind: "expense", color: "#F59E0B", icon: "receipt" },
+  { name: "Rent", kind: "expense", color: "#0EA5E9", icon: "home" },
+  { name: "Healthcare", kind: "expense", color: "#14B8A6", icon: "heart-pulse" },
+  { name: "Subscriptions", kind: "expense", color: "#A855F7", icon: "repeat" },
+  { name: "Loan Repayment", kind: "expense", color: "#EF4444", icon: "landmark" },
+  { name: "Bank Charges", kind: "expense", color: "#64748B", icon: "credit-card" },
+  { name: "Other", kind: "both", color: "#64748B", icon: "circle-dot" },
+];
+
+export function uid(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `id_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function createInitialVault(): OnDeviceVault {
+  return {
+    version: 1,
+    profile: {
+      id: "local-on-device-user",
+      full_name: "",
+      currency_code: "INR",
+      currency_symbol: "₹",
+      monthly_income_expected: null,
+      salary_day: 1,
+      next_payday: null,
+      starting_balance: "0.00",
+      starting_balance_as_of: null,
+      monthly_savings_target: null,
+      theme: "dark",
+      onboarding_completed: false,
+      demo_mode_enabled: false,
+    },
+    demo_starting_balance: "24500.00",
+    categories: DEFAULT_CATEGORIES_SEED.map((c) => ({
+      id: uid(),
+      name: c.name,
+      kind: c.kind,
+      color: c.color,
+      icon: c.icon,
+      is_default: true,
+    })),
+    transactions: [],
+    income_records: [],
+    budgets: [],
+    commitments: [],
+    savings_goals: [],
+    savings_contributions: [],
+    ai_conversations: [],
+    ai_messages: [],
+  };
+}
+
+let memoryVault: OnDeviceVault | null = null;
+let idbHydrated = false;
+
+function mirrorToIndexedDb(serialized: string): void {
+  if (typeof window === "undefined" || !("indexedDB" in window)) return;
+  try {
+    const req = window.indexedDB.open(IDB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(IDB_STORE)) {
+        db.createObjectStore(IDB_STORE);
+      }
+    };
+    req.onsuccess = () => {
+      const db = req.result;
+      const tx = db.transaction(IDB_STORE, "readwrite");
+      tx.objectStore(IDB_STORE).put(serialized, STORAGE_KEY);
+    };
+  } catch {
+    // Ignore IndexedDB quota/privacy restrictions
+  }
+}
+
+export async function hydrateVaultFromIndexedDb(): Promise<void> {
+  if (idbHydrated || typeof window === "undefined") return;
+  idbHydrated = true;
+  if (window.localStorage.getItem(STORAGE_KEY)) return;
+  if (!("indexedDB" in window)) return;
+
+  await new Promise<void>((resolve) => {
+    try {
+      const req = window.indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) {
+          db.createObjectStore(IDB_STORE);
+        }
+      };
+      req.onsuccess = () => {
+        const db = req.result;
+        const tx = db.transaction(IDB_STORE, "readonly");
+        const getReq = tx.objectStore(IDB_STORE).get(STORAGE_KEY);
+        getReq.onsuccess = () => {
+          if (typeof getReq.result === "string" && getReq.result) {
+            try {
+              const parsed = JSON.parse(getReq.result) as OnDeviceVault;
+              memoryVault = parsed;
+              window.localStorage.setItem(STORAGE_KEY, getReq.result);
+            } catch {
+              // ignore corrupt snapshot
+            }
+          }
+          resolve();
+        };
+        getReq.onerror = () => resolve();
+      };
+      req.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+export function loadVault(): OnDeviceVault {
+  if (memoryVault) return memoryVault;
+  if (typeof window === "undefined") {
+    return createInitialVault();
+  }
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as OnDeviceVault;
+      if (parsed && parsed.profile) {
+        memoryVault = parsed;
+        return parsed;
+      }
+    }
+  } catch {
+    // fallback to fresh vault
+  }
+  const fresh = createInitialVault();
+  saveVault(fresh);
+  return fresh;
+}
+
+export function saveVault(vault: OnDeviceVault): void {
+  memoryVault = vault;
+  if (typeof window === "undefined") return;
+  const serialized = JSON.stringify(vault);
+  try {
+    window.localStorage.setItem(STORAGE_KEY, serialized);
+  } catch {
+    // ignore storage error
+  }
+  mirrorToIndexedDb(serialized);
+}
+
+function nextOccurrenceForDay(day: number, refIso: string): string {
+  const [y, m] = refIso.slice(0, 10).split("-").map(Number);
+  const maxCur = new Date(y, m, 0).getDate();
+  const cand = `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(Math.min(Math.max(1, day), maxCur)).padStart(2, "0")}`;
+  if (cand >= refIso) return cand;
+  const ny = m === 12 ? y + 1 : y;
+  const nm = m === 12 ? 1 : m + 1;
+  const maxNext = new Date(ny, nm, 0).getDate();
+  return `${String(ny).padStart(4, "0")}-${String(nm).padStart(2, "0")}-${String(Math.min(Math.max(1, day), maxNext)).padStart(2, "0")}`;
+}
+
+function activeProfileView(vault: OnDeviceVault): Profile {
+  if (vault.profile.demo_mode_enabled) {
+    return {
+      ...vault.profile,
+      currency_code: "INR",
+      currency_symbol: "₹",
+      monthly_income_expected: "85000.00",
+      salary_day: 1,
+      starting_balance: vault.demo_starting_balance || "24500.00",
+      starting_balance_as_of: null,
+      monthly_savings_target: "20000.00",
+    };
+  }
+  return { ...vault.profile };
+}
+
+function seedDemoRecords(vault: OnDeviceVault): void {
+  const hasDemo = vault.transactions.some((t) => t.is_demo);
+  if (hasDemo) return;
+
+  const today = todayIsoDate();
+  const pm = today.slice(0, 7);
+  const nowIso = new Date().toISOString();
+
+  const salaryTxId = uid();
+  const demoTxs: Transaction[] = [
+    {
+      id: salaryTxId,
+      type: "income",
+      amount: "85000.00",
+      currency_code: "INR",
+      category_id: null,
+      category_name: "Salary",
+      occurred_on: `${pm}-01`,
+      merchant: "Monthly Salary Credit",
+      notes: "Sample monthly salary",
+      source: "demo",
+      is_demo: true,
+      created_at: nowIso,
+    },
+    {
+      id: uid(),
+      type: "expense",
+      amount: "18000.00",
+      currency_code: "INR",
+      category_id: null,
+      category_name: "Rent",
+      occurred_on: `${pm}-02`,
+      merchant: "Apartment Rent",
+      notes: "Monthly house rent",
+      source: "demo",
+      is_demo: true,
+      created_at: nowIso,
+    },
+    {
+      id: uid(),
+      type: "expense",
+      amount: "6450.00",
+      currency_code: "INR",
+      category_id: null,
+      category_name: "Food",
+      occurred_on: today,
+      merchant: "Groceries & Dining",
+      notes: "Fresh groceries and dining",
+      source: "demo",
+      is_demo: true,
+      created_at: nowIso,
+    },
+    {
+      id: uid(),
+      type: "expense",
+      amount: "3200.00",
+      currency_code: "INR",
+      category_id: null,
+      category_name: "Travel",
+      occurred_on: today,
+      merchant: "Metro & Cab",
+      notes: "City commute",
+      source: "demo",
+      is_demo: true,
+      created_at: nowIso,
+    },
+    {
+      id: uid(),
+      type: "expense",
+      amount: "5800.00",
+      currency_code: "INR",
+      category_id: null,
+      category_name: "Shopping",
+      occurred_on: today,
+      merchant: "Apparel & Essentials",
+      notes: "Sample discretionary purchase",
+      source: "demo",
+      is_demo: true,
+      created_at: nowIso,
+    },
+  ];
+
+  vault.transactions.push(...demoTxs);
+  vault.income_records.push({
+    id: uid(),
+    source_name: "Primary Salary",
+    expected_amount: "85000.00",
+    amount: "85000.00",
+    currency_code: "INR",
+    received_date: `${pm}-01`,
+    status: "received",
+    is_recurring_salary: true,
+    transaction_id: salaryTxId,
+    notes: "Sample salary record",
+    is_demo: true,
+  });
+
+  vault.commitments.push(
+    {
+      id: uid(),
+      title: "Electricity & Broadband",
+      amount: "2600.00",
+      currency_code: "INR",
+      category_name: "Bills",
+      due_day: 25,
+      next_due_date: nextOccurrenceForDay(25, today),
+      frequency: "monthly",
+      status: "upcoming",
+      last_paid_date: null,
+      last_transaction_id: null,
+      reserve_in_safe_spend: true,
+      notes: "Reserved before payday",
+      is_demo: true,
+    },
+    {
+      id: uid(),
+      title: "Education / Gadget EMI",
+      amount: "6500.00",
+      currency_code: "INR",
+      category_name: "Loan Repayment",
+      due_day: 28,
+      next_due_date: nextOccurrenceForDay(28, today),
+      frequency: "monthly",
+      status: "upcoming",
+      last_paid_date: null,
+      last_transaction_id: null,
+      reserve_in_safe_spend: true,
+      notes: "Auto-debit EMI",
+      is_demo: true,
+    },
+  );
+
+  vault.budgets.push(
+    {
+      id: uid(),
+      category_name: "Food",
+      period_month: `${pm}-01`,
+      limit_amount: "10000.00",
+      currency_code: "INR",
+      alert_threshold_pct: "80.00",
+      notes: null,
+      is_demo: true,
+    },
+    {
+      id: uid(),
+      category_name: "Shopping",
+      period_month: `${pm}-01`,
+      limit_amount: "7000.00",
+      currency_code: "INR",
+      alert_threshold_pct: "80.00",
+      notes: null,
+      is_demo: true,
+    },
+  );
+
+  const goalId = uid();
+  vault.savings_goals.push({
+    id: goalId,
+    name: "Emergency Fund (3 Months)",
+    target_amount: "150000.00",
+    current_amount: "45000.00",
+    currency_code: "INR",
+    target_date: null,
+    monthly_contribution_target: "12000.00",
+    is_protected: true,
+    status: "active",
+    progress_pct: "30.00",
+    notes: "Protected liquid emergency buffer",
+    is_demo: true,
+  });
+  vault.savings_contributions.push({
+    id: uid(),
+    goal_id: goalId,
+    amount: "12000.00",
+    contributed_on: `${pm}-03`,
+    allocation_type: "reserve",
+    transaction_id: null,
+    notes: "Monthly protected reserve",
+    is_demo: true,
+  });
+}
+
+function clearDemoRecords(vault: OnDeviceVault): void {
+  vault.transactions = vault.transactions.filter((x) => !x.is_demo);
+  vault.income_records = vault.income_records.filter((x) => !x.is_demo);
+  vault.budgets = vault.budgets.filter((x) => !x.is_demo);
+  vault.commitments = vault.commitments.filter((x) => !x.is_demo);
+  vault.savings_goals = vault.savings_goals.filter((x) => !x.is_demo);
+  vault.savings_contributions = vault.savings_contributions.filter((x) => !x.is_demo);
+  vault.demo_starting_balance = "24500.00";
+}
+
+function computeGoalProgressPct(currentStr: string, targetStr: string): string {
+  const cur = Math.max(0, toCents(currentStr));
+  const tgt = Math.max(0, toCents(targetStr));
+  if (tgt <= 0) return "0.00";
+  return Math.min(100, (cur / tgt) * 100).toFixed(2);
+}
+
+export const onDeviceDb = {
+  getProfile(): Profile {
+    const vault = loadVault();
+    return activeProfileView(vault);
+  },
+
+  updateProfile(payload: Partial<Profile>): Profile {
+    const vault = loadVault();
+    const p = vault.profile;
+    if (payload.full_name !== undefined) p.full_name = payload.full_name;
+    if (payload.currency_code !== undefined) p.currency_code = payload.currency_code;
+    if (payload.currency_symbol !== undefined)
+      p.currency_symbol = payload.currency_symbol;
+    if (payload.monthly_income_expected !== undefined) {
+      p.monthly_income_expected = payload.monthly_income_expected
+        ? fromCents(toCents(payload.monthly_income_expected))
+        : null;
+    }
+    if (payload.salary_day !== undefined) p.salary_day = payload.salary_day;
+    if (payload.next_payday !== undefined) p.next_payday = payload.next_payday;
+    if (payload.starting_balance !== undefined) {
+      const cleanBal = fromCents(toCents(payload.starting_balance));
+      if (p.demo_mode_enabled) {
+        vault.demo_starting_balance = cleanBal;
+      } else {
+        p.starting_balance = cleanBal;
+      }
+    }
+    if (payload.monthly_savings_target !== undefined) {
+      p.monthly_savings_target = payload.monthly_savings_target
+        ? fromCents(toCents(payload.monthly_savings_target))
+        : null;
+    }
+    if (payload.theme !== undefined) p.theme = payload.theme;
+    saveVault(vault);
+    return activeProfileView(vault);
+  },
+
+  completeOnboarding(payload: {
+    full_name?: string;
+    currency_code?: string;
+    currency_symbol?: string;
+    monthly_income_expected?: number | null;
+    salary_day?: number | null;
+    next_payday?: string | null;
+    starting_balance?: number;
+    monthly_savings_target?: number | null;
+    commitments?: { title: string; amount: number; due_day: number }[];
+    categories?: string[];
+  }): Profile {
+    const vault = loadVault();
+    const p = vault.profile;
+    p.demo_mode_enabled = false;
+    if (payload.full_name !== undefined) p.full_name = payload.full_name.trim();
+    if (payload.currency_code) p.currency_code = payload.currency_code;
+    if (payload.currency_symbol) p.currency_symbol = payload.currency_symbol;
+    p.starting_balance = fromCents(toCents(payload.starting_balance ?? 0));
+    p.monthly_income_expected =
+      payload.monthly_income_expected !== null &&
+      payload.monthly_income_expected !== undefined
+        ? fromCents(toCents(payload.monthly_income_expected))
+        : null;
+    p.salary_day = payload.salary_day ?? null;
+    p.next_payday = payload.next_payday ?? null;
+    p.monthly_savings_target =
+      payload.monthly_savings_target !== null &&
+      payload.monthly_savings_target !== undefined
+        ? fromCents(toCents(payload.monthly_savings_target))
+        : null;
+    p.onboarding_completed = true;
+
+    const today = todayIsoDate();
+    if (payload.categories) {
+      for (const rawName of payload.categories) {
+        const clean = rawName.trim();
+        if (!clean) continue;
+        if (
+          !vault.categories.some(
+            (c) => c.name.toLowerCase() === clean.toLowerCase(),
+          )
+        ) {
+          vault.categories.push({
+            id: uid(),
+            name: clean,
+            kind: "expense",
+            color: "#64748B",
+            icon: "tag",
+            is_default: false,
+          });
+        }
+      }
+    }
+
+    if (payload.commitments) {
+      for (const c of payload.commitments) {
+        if (!c.title.trim() || c.amount <= 0) continue;
+        vault.commitments.push({
+          id: uid(),
+          title: c.title.trim(),
+          amount: fromCents(toCents(c.amount)),
+          currency_code: p.currency_code,
+          category_name: "Bills",
+          due_day: c.due_day,
+          next_due_date: nextOccurrenceForDay(c.due_day, today),
+          frequency: "monthly",
+          status: "upcoming",
+          last_paid_date: null,
+          last_transaction_id: null,
+          reserve_in_safe_spend: true,
+          notes: null,
+          is_demo: false,
+        });
+      }
+    }
+
+    saveVault(vault);
+    return activeProfileView(vault);
+  },
+
+  toggleDemoMode(enabled: boolean): Profile {
+    const vault = loadVault();
+    if (enabled) {
+      seedDemoRecords(vault);
+    }
+    vault.profile.demo_mode_enabled = enabled;
+    saveVault(vault);
+    return activeProfileView(vault);
+  },
+
+  resetDemoData(): Profile {
+    const vault = loadVault();
+    clearDemoRecords(vault);
+    seedDemoRecords(vault);
+    vault.profile.demo_mode_enabled = true;
+    saveVault(vault);
+    return activeProfileView(vault);
+  },
+
+  listCategories(): Category[] {
+    const vault = loadVault();
+    return [...vault.categories];
+  },
+
+  createCategory(payload: {
+    name: string;
+    kind: "expense" | "income" | "both";
+  }): Category {
+    const vault = loadVault();
+    const clean = payload.name.trim();
+    if (!clean) throw new Error("Category name cannot be empty.");
+    if (
+      vault.categories.some((c) => c.name.toLowerCase() === clean.toLowerCase())
+    ) {
+      throw new Error(`Category '${clean}' already exists.`);
+    }
+    const created: Category = {
+      id: uid(),
+      name: clean,
+      kind: payload.kind,
+      color: "#FAFAFA",
+      icon: "tag",
+      is_default: false,
+    };
+    vault.categories.push(created);
+    saveVault(vault);
+    return created;
+  },
+
+  listTransactions(params?: {
+    search?: string;
+    type?: string;
+    category_name?: string;
+    month?: string;
+    start_date?: string;
+    end_date?: string;
+  }): Transaction[] {
+    const vault = loadVault();
+    const isDemo = vault.profile.demo_mode_enabled;
+    let items = vault.transactions.filter((t) => t.is_demo === isDemo);
+
+    if (params?.type && params.type !== "all") {
+      items = items.filter((t) => t.type === params.type);
+    }
+    if (params?.category_name && params.category_name !== "all") {
+      const target = params.category_name.toLowerCase();
+      items = items.filter((t) => t.category_name.toLowerCase() === target);
+    }
+    if (params?.month) {
+      const pm = params.month.slice(0, 7);
+      items = items.filter((t) => t.occurred_on.slice(0, 7) === pm);
+    }
+    if (params?.start_date) {
+      items = items.filter((t) => t.occurred_on >= params.start_date!);
+    }
+    if (params?.end_date) {
+      items = items.filter((t) => t.occurred_on <= params.end_date!);
+    }
+    if (params?.search) {
+      const q = params.search.trim().toLowerCase();
+      if (q) {
+        items = items.filter(
+          (t) =>
+            t.category_name.toLowerCase().includes(q) ||
+            (t.merchant || "").toLowerCase().includes(q) ||
+            (t.notes || "").toLowerCase().includes(q) ||
+            t.amount.includes(q),
+        );
+      }
+    }
+
+    return [...items].sort((a, b) => {
+      if (b.occurred_on !== a.occurred_on) {
+        return b.occurred_on.localeCompare(a.occurred_on);
+      }
+      return b.created_at.localeCompare(a.created_at);
+    });
+  },
+
+  createTransaction(payload: {
+    type: "income" | "expense" | "deduction";
+    amount: number;
+    category_name: string;
+    occurred_on: string;
+    merchant?: string;
+    notes?: string;
+    source?: string;
+  }): Transaction {
+    const vault = loadVault();
+    const isDemo = vault.profile.demo_mode_enabled;
+    const p = activeProfileView(vault);
+    const catName = (payload.category_name || "Other").trim() || "Other";
+    const matchCat = vault.categories.find(
+      (c) => c.name.toLowerCase() === catName.toLowerCase(),
+    );
+
+    const tx: Transaction = {
+      id: uid(),
+      type: payload.type,
+      amount: fromCents(Math.max(0, toCents(payload.amount))),
+      currency_code: p.currency_code,
+      category_id: matchCat?.id ?? null,
+      category_name: matchCat?.name ?? catName,
+      occurred_on: (payload.occurred_on || todayIsoDate()).slice(0, 10),
+      merchant: payload.merchant?.trim() || null,
+      notes: payload.notes?.trim() || null,
+      source: payload.source || "manual",
+      is_demo: isDemo,
+      created_at: new Date().toISOString(),
+    };
+    vault.transactions.push(tx);
+    if (!isDemo) vault.profile.onboarding_completed = true;
+    saveVault(vault);
+    return tx;
+  },
+
+  updateTransaction(
+    id: string,
+    payload: Partial<{
+      type: "income" | "expense" | "deduction";
+      amount: number;
+      category_name: string;
+      occurred_on: string;
+      merchant: string;
+      notes: string;
+    }>,
+  ): Transaction {
+    const vault = loadVault();
+    const tx = vault.transactions.find((t) => t.id === id);
+    if (!tx) throw new Error("Transaction not found.");
+    if (payload.type) tx.type = payload.type;
+    if (payload.amount !== undefined)
+      tx.amount = fromCents(Math.max(0, toCents(payload.amount)));
+    if (payload.category_name !== undefined)
+      tx.category_name = payload.category_name.trim() || "Other";
+    if (payload.occurred_on !== undefined)
+      tx.occurred_on = payload.occurred_on.slice(0, 10);
+    if (payload.merchant !== undefined)
+      tx.merchant = payload.merchant.trim() || null;
+    if (payload.notes !== undefined) tx.notes = payload.notes.trim() || null;
+    saveVault(vault);
+    return { ...tx };
+  },
+
+  deleteTransaction(id: string): void {
+    const vault = loadVault();
+    // Roll back any linked external_transfer savings contributions
+    const linkedContribs = vault.savings_contributions.filter(
+      (sc) => sc.transaction_id === id,
+    );
+    for (const sc of linkedContribs) {
+      const goal = vault.savings_goals.find((g) => g.id === sc.goal_id);
+      if (goal) {
+        const nextAmt = Math.max(0, toCents(goal.current_amount) - toCents(sc.amount));
+        goal.current_amount = fromCents(nextAmt);
+        goal.progress_pct = computeGoalProgressPct(
+          goal.current_amount,
+          goal.target_amount,
+        );
+        if (nextAmt < toCents(goal.target_amount) && goal.status === "completed") {
+          goal.status = "active";
+        }
+      }
+    }
+    vault.savings_contributions = vault.savings_contributions.filter(
+      (sc) => sc.transaction_id !== id,
+    );
+    vault.income_records = vault.income_records.map((ir) =>
+      ir.transaction_id === id ? { ...ir, transaction_id: null } : ir,
+    );
+    vault.transactions = vault.transactions.filter((t) => t.id !== id);
+    saveVault(vault);
+  },
+
+  listIncome(): IncomeRecord[] {
+    const vault = loadVault();
+    const isDemo = vault.profile.demo_mode_enabled;
+    return vault.income_records
+      .filter((r) => r.is_demo === isDemo)
+      .sort((a, b) => b.received_date.localeCompare(a.received_date));
+  },
+
+  createIncome(payload: {
+    source_name: string;
+    amount: number;
+    expected_amount?: number;
+    received_date: string;
+    is_recurring_salary: boolean;
+    record_transaction: boolean;
+    notes?: string;
+  }): IncomeRecord {
+    const vault = loadVault();
+    const isDemo = vault.profile.demo_mode_enabled;
+    const p = activeProfileView(vault);
+    let txId: string | null = null;
+    if (payload.record_transaction) {
+      const tx = this.createTransaction({
+        type: "income",
+        amount: payload.amount,
+        category_name: payload.is_recurring_salary ? "Salary" : "Other Income",
+        occurred_on: payload.received_date,
+        merchant: payload.source_name.trim(),
+        notes: payload.notes,
+        source: "income_module",
+      });
+      txId = tx.id;
+    }
+    const rec: IncomeRecord = {
+      id: uid(),
+      source_name: payload.source_name.trim() || "Income",
+      expected_amount:
+        payload.expected_amount !== undefined
+          ? fromCents(toCents(payload.expected_amount))
+          : null,
+      amount: fromCents(Math.max(0, toCents(payload.amount))),
+      currency_code: p.currency_code,
+      received_date: payload.received_date.slice(0, 10),
+      status: "received",
+      is_recurring_salary: payload.is_recurring_salary,
+      transaction_id: txId,
+      notes: payload.notes?.trim() || null,
+      is_demo: isDemo,
+    };
+    vault.income_records.push(rec);
+    saveVault(vault);
+    return rec;
+  },
+
+  listCommitments(): Commitment[] {
+    const vault = loadVault();
+    const isDemo = vault.profile.demo_mode_enabled;
+    return vault.commitments
+      .filter((c) => c.is_demo === isDemo)
+      .sort((a, b) => a.next_due_date.localeCompare(b.next_due_date));
+  },
+
+  createCommitment(payload: {
+    title: string;
+    amount: number;
+    category_name: string;
+    due_day: number;
+    next_due_date: string;
+    frequency: string;
+    reserve_in_safe_spend: boolean;
+    notes?: string;
+  }): Commitment {
+    const vault = loadVault();
+    const isDemo = vault.profile.demo_mode_enabled;
+    const p = activeProfileView(vault);
+    const created: Commitment = {
+      id: uid(),
+      title: payload.title.trim(),
+      amount: fromCents(Math.max(0, toCents(payload.amount))),
+      currency_code: p.currency_code,
+      category_name: payload.category_name.trim() || "Bills",
+      due_day: payload.due_day,
+      next_due_date: payload.next_due_date.slice(0, 10),
+      frequency: (payload.frequency as Commitment["frequency"]) || "monthly",
+      status: "upcoming",
+      last_paid_date: null,
+      last_transaction_id: null,
+      reserve_in_safe_spend: payload.reserve_in_safe_spend,
+      notes: payload.notes?.trim() || null,
+      is_demo: isDemo,
+    };
+    vault.commitments.push(created);
+    saveVault(vault);
+    return created;
+  },
+
+  payCommitment(id: string, recordExpenseTransaction = true): Commitment {
+    const vault = loadVault();
+    const c = vault.commitments.find((x) => x.id === id);
+    if (!c) throw new Error("Commitment not found.");
+    const today = todayIsoDate();
+    let txId: string | null = c.last_transaction_id;
+    if (recordExpenseTransaction) {
+      const tx = this.createTransaction({
+        type: "expense",
+        amount: Number.parseFloat(c.amount),
+        category_name: c.category_name,
+        occurred_on: today,
+        merchant: c.title,
+        notes: `Commitment payment (${c.frequency})`,
+        source: "commitment",
+      });
+      txId = tx.id;
+    }
+    c.last_paid_date = today;
+    c.last_transaction_id = txId;
+    if (c.frequency === "one_time") {
+      c.status = "paid";
+    } else {
+      c.next_due_date = advanceCommitmentDueDate(
+        c.next_due_date,
+        c.due_day,
+        c.frequency,
+      );
+      c.status = "upcoming";
+    }
+    saveVault(vault);
+    return { ...c };
+  },
+
+  deleteCommitment(id: string): void {
+    const vault = loadVault();
+    vault.commitments = vault.commitments.filter((c) => c.id !== id);
+    saveVault(vault);
+  },
+
+  listBudgets(month?: string): Budget[] {
+    const vault = loadVault();
+    const isDemo = vault.profile.demo_mode_enabled;
+    let items = vault.budgets.filter((b) => b.is_demo === isDemo);
+    if (month) {
+      const pm = month.slice(0, 7);
+      items = items.filter((b) => b.period_month.slice(0, 7) === pm);
+    }
+    return [...items];
+  },
+
+  createBudget(payload: {
+    category_name: string;
+    period_month: string;
+    limit_amount: number;
+    alert_threshold_pct?: number;
+    notes?: string;
+  }): Budget {
+    const vault = loadVault();
+    const isDemo = vault.profile.demo_mode_enabled;
+    const p = activeProfileView(vault);
+    const pm = `${payload.period_month.slice(0, 7)}-01`;
+    const cleanCat = payload.category_name.trim();
+    const existing = vault.budgets.find(
+      (b) =>
+        b.is_demo === isDemo &&
+        b.period_month.slice(0, 7) === pm.slice(0, 7) &&
+        b.category_name.toLowerCase() === cleanCat.toLowerCase(),
+    );
+    if (existing) {
+      existing.limit_amount = fromCents(Math.max(0, toCents(payload.limit_amount)));
+      if (payload.alert_threshold_pct !== undefined) {
+        existing.alert_threshold_pct = payload.alert_threshold_pct.toFixed(2);
+      }
+      if (payload.notes !== undefined) existing.notes = payload.notes || null;
+      saveVault(vault);
+      return { ...existing };
+    }
+    const created: Budget = {
+      id: uid(),
+      category_name: cleanCat,
+      period_month: pm,
+      limit_amount: fromCents(Math.max(0, toCents(payload.limit_amount))),
+      currency_code: p.currency_code,
+      alert_threshold_pct: (payload.alert_threshold_pct ?? 80).toFixed(2),
+      notes: payload.notes?.trim() || null,
+      is_demo: isDemo,
+    };
+    vault.budgets.push(created);
+    saveVault(vault);
+    return created;
+  },
+
+  deleteBudget(id: string): void {
+    const vault = loadVault();
+    vault.budgets = vault.budgets.filter((b) => b.id !== id);
+    saveVault(vault);
+  },
+
+  getBudgetStatuses(month?: string): BudgetStatusItem[] {
+    const dash = this.getDashboard(month);
+    return dash.snapshot.budget_statuses;
+  },
+
+  getBudgetRecommendations(month?: string): SmartFinancialPlan {
+    const vault = loadVault();
+    const isDemo = vault.profile.demo_mode_enabled;
+    const profile = activeProfileView(vault);
+    const txs = vault.transactions.filter((x) => x.is_demo === isDemo);
+    const commitments = vault.commitments.filter((x) => x.is_demo === isDemo);
+    const budgets = vault.budgets.filter((x) => x.is_demo === isDemo);
+    const goals = vault.savings_goals.filter((x) => x.is_demo === isDemo);
+    const contribs = vault.savings_contributions.filter((x) => x.is_demo === isDemo);
+    const snapshot = calculateFinancialSnapshot({
+      profile,
+      transactions: txs,
+      commitments,
+      budgets,
+      savingsGoals: goals,
+      savingsContributions: contribs,
+      periodMonthStr: month,
+    });
+    return generateSpendingAndInvestmentPlan({
+      profile,
+      snapshot,
+      transactions: txs,
+      commitments,
+      budgets,
+    });
+  },
+
+  applyBudgetRecommendations(
+    periodMonth: string,
+    categories?: string[],
+  ): Budget[] {
+    const plan = this.getBudgetRecommendations(periodMonth);
+    const allow = categories
+      ? new Set(categories.map((c) => c.toLowerCase()))
+      : null;
+    const applied: Budget[] = [];
+    for (const rec of plan.category_recommendations) {
+      if (allow && !allow.has(rec.category_name.toLowerCase())) continue;
+      const b = this.createBudget({
+        category_name: rec.category_name,
+        period_month: plan.period_month,
+        limit_amount: Number.parseFloat(rec.recommended_limit),
+        alert_threshold_pct: 80,
+        notes: "AI Spend & Invest recommended cap",
+      });
+      applied.push(b);
+    }
+    return applied;
+  },
+
+  getSavings(): {
+    goals: SavingsGoal[];
+    contributions: SavingsContribution[];
+  } {
+    const vault = loadVault();
+    const isDemo = vault.profile.demo_mode_enabled;
+    const goals = vault.savings_goals
+      .filter((g) => g.is_demo === isDemo)
+      .map((g) => ({
+        ...g,
+        progress_pct: computeGoalProgressPct(g.current_amount, g.target_amount),
+      }));
+    const contributions = vault.savings_contributions
+      .filter((c) => c.is_demo === isDemo)
+      .sort((a, b) => b.contributed_on.localeCompare(a.contributed_on));
+    return { goals, contributions };
+  },
+
+  createSavingsGoal(payload: {
+    name: string;
+    target_amount: number;
+    current_amount?: number;
+    target_date?: string | null;
+    monthly_contribution_target?: number | null;
+    is_protected?: boolean;
+    notes?: string;
+  }): SavingsGoal {
+    const vault = loadVault();
+    const isDemo = vault.profile.demo_mode_enabled;
+    const p = activeProfileView(vault);
+    const curStr = fromCents(Math.max(0, toCents(payload.current_amount ?? 0)));
+    const tgtStr = fromCents(Math.max(0, toCents(payload.target_amount)));
+    const goal: SavingsGoal = {
+      id: uid(),
+      name: payload.name.trim(),
+      target_amount: tgtStr,
+      current_amount: curStr,
+      currency_code: p.currency_code,
+      target_date: payload.target_date ?? null,
+      monthly_contribution_target:
+        payload.monthly_contribution_target !== null &&
+        payload.monthly_contribution_target !== undefined
+          ? fromCents(toCents(payload.monthly_contribution_target))
+          : null,
+      is_protected: payload.is_protected ?? true,
+      status: toCents(curStr) >= toCents(tgtStr) && toCents(tgtStr) > 0 ? "completed" : "active",
+      progress_pct: computeGoalProgressPct(curStr, tgtStr),
+      notes: payload.notes?.trim() || null,
+      is_demo: isDemo,
+    };
+    vault.savings_goals.push(goal);
+    if (toCents(curStr) > 0) {
+      vault.savings_contributions.push({
+        id: uid(),
+        goal_id: goal.id,
+        amount: curStr,
+        contributed_on: todayIsoDate(),
+        allocation_type: "reserve",
+        transaction_id: null,
+        notes: "Initial goal balance",
+        is_demo: isDemo,
+      });
+    }
+    saveVault(vault);
+    return goal;
+  },
+
+  deleteSavingsGoal(id: string): void {
+    const vault = loadVault();
+    vault.savings_goals = vault.savings_goals.filter((g) => g.id !== id);
+    vault.savings_contributions = vault.savings_contributions.filter(
+      (c) => c.goal_id !== id,
+    );
+    saveVault(vault);
+  },
+
+  createSavingsContribution(payload: {
+    goal_id: string;
+    amount: number;
+    contributed_on: string;
+    allocation_type: "reserve" | "external_transfer";
+    notes?: string;
+  }): SavingsContribution {
+    const vault = loadVault();
+    const isDemo = vault.profile.demo_mode_enabled;
+    const goal = vault.savings_goals.find((g) => g.id === payload.goal_id);
+    if (!goal) throw new Error("Savings goal not found.");
+
+    const amtCents = Math.max(0, toCents(payload.amount));
+    let linkedTxId: string | null = null;
+    if (payload.allocation_type === "external_transfer") {
+      const tx = this.createTransaction({
+        type: "deduction",
+        amount: payload.amount,
+        category_name: "Other",
+        occurred_on: payload.contributed_on,
+        merchant: `Transfer to ${goal.name}`,
+        notes: payload.notes || "External savings/SIP transfer",
+        source: "savings_transfer",
+      });
+      linkedTxId = tx.id;
+    }
+
+    const nextCur = toCents(goal.current_amount) + amtCents;
+    goal.current_amount = fromCents(nextCur);
+    goal.progress_pct = computeGoalProgressPct(
+      goal.current_amount,
+      goal.target_amount,
+    );
+    if (nextCur >= toCents(goal.target_amount) && toCents(goal.target_amount) > 0) {
+      goal.status = "completed";
+    }
+
+    const contrib: SavingsContribution = {
+      id: uid(),
+      goal_id: goal.id,
+      amount: fromCents(amtCents),
+      contributed_on: payload.contributed_on.slice(0, 10),
+      allocation_type: payload.allocation_type,
+      transaction_id: linkedTxId,
+      notes: payload.notes?.trim() || null,
+      is_demo: isDemo,
+    };
+    vault.savings_contributions.push(contrib);
+    saveVault(vault);
+    return contrib;
+  },
+
+  getDashboard(month?: string, aiConfigured = false): DashboardData {
+    const vault = loadVault();
+    const isDemo = vault.profile.demo_mode_enabled;
+    const profile = activeProfileView(vault);
+    const txs = vault.transactions.filter((x) => x.is_demo === isDemo);
+    const commitments = vault.commitments.filter((x) => x.is_demo === isDemo);
+    const budgets = vault.budgets.filter((x) => x.is_demo === isDemo);
+    const goals = vault.savings_goals
+      .filter((x) => x.is_demo === isDemo)
+      .map((g) => ({
+        ...g,
+        progress_pct: computeGoalProgressPct(g.current_amount, g.target_amount),
+      }));
+    const contribs = vault.savings_contributions.filter((x) => x.is_demo === isDemo);
+
+    const snapshot = calculateFinancialSnapshot({
+      profile,
+      transactions: txs,
+      commitments,
+      budgets,
+      savingsGoals: goals,
+      savingsContributions: contribs,
+      periodMonthStr: month,
+    });
+
+    const recentTransactions = [...txs]
+      .sort((a, b) => {
+        if (b.occurred_on !== a.occurred_on) {
+          return b.occurred_on.localeCompare(a.occurred_on);
+        }
+        return b.created_at.localeCompare(a.created_at);
+      })
+      .slice(0, 8);
+
+    const upcomingCommitments = commitments
+      .filter((c) => c.status === "upcoming")
+      .sort((a, b) => a.next_due_date.localeCompare(b.next_due_date));
+
+    const hasRealRecords =
+      vault.profile.onboarding_completed ||
+      vault.transactions.some((x) => !x.is_demo) ||
+      toCents(vault.profile.starting_balance) !== 0;
+
+    return {
+      profile,
+      snapshot,
+      recent_transactions: recentTransactions,
+      upcoming_commitments: upcomingCommitments,
+      savings_goals: goals,
+      has_real_records: hasRealRecords,
+      ai_configured: aiConfigured,
+    };
+  },
+
+  getReports(months = 6): ReportsData {
+    const vault = loadVault();
+    const isDemo = vault.profile.demo_mode_enabled;
+    const profile = activeProfileView(vault);
+    const txs = vault.transactions.filter((x) => x.is_demo === isDemo);
+    const today = todayIsoDate();
+    const { year, month } = parsePeriodMonth(undefined, today);
+
+    const monthKeys: string[] = [];
+    for (let offset = -(months - 1); offset <= 0; offset += 1) {
+      const totalM = year * 12 + (month - 1) + offset;
+      const yr = Math.floor(totalM / 12);
+      const mo = (totalM % 12) + 1;
+      monthKeys.push(`${String(yr).padStart(4, "0")}-${String(mo).padStart(2, "0")}`);
+    }
+    const keySet = new Set(monthKeys);
+    const incMap = new Map<string, number>();
+    const expMap = new Map<string, number>();
+    const catMap = new Map<string, number>();
+    let totalInc = 0;
+    let totalExp = 0;
+
+    for (const tx of txs) {
+      const mk = tx.occurred_on.slice(0, 7);
+      if (!keySet.has(mk)) continue;
+      const amt = toCents(tx.amount);
+      if (tx.type === "income") {
+        incMap.set(mk, (incMap.get(mk) || 0) + amt);
+        totalInc += amt;
+      } else {
+        expMap.set(mk, (expMap.get(mk) || 0) + amt);
+        totalExp += amt;
+        const cname = tx.category_name.trim() || "Other";
+        catMap.set(cname, (catMap.get(cname) || 0) + amt);
+      }
+    }
+
+    const monthlySeries: MonthlyReportPoint[] = monthKeys.map((mk) => {
+      const inc = incMap.get(mk) || 0;
+      const exp = expMap.get(mk) || 0;
+      const sav = inc - exp;
+      const rate = inc > 0 ? Math.max(0, Math.min(100, (sav / inc) * 100)) : 0;
+      return {
+        month: mk,
+        income: fromCents(inc),
+        expenses: fromCents(exp),
+        savings: fromCents(sav),
+        savings_rate_pct: rate.toFixed(2),
+      };
+    });
+
+    const categoryBreakdown: CategorySpendItem[] = Array.from(catMap.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([category_name, amt]) => ({
+        category_name,
+        amount: fromCents(amt),
+        share_pct: totalExp > 0 ? ((amt / totalExp) * 100).toFixed(2) : "0.00",
+      }));
+
+    const totalSav = totalInc - totalExp;
+    const avgRate =
+      totalInc > 0 ? Math.max(0, Math.min(100, (totalSav / totalInc) * 100)) : 0;
+
+    return {
+      currency_code: profile.currency_code,
+      currency_symbol: profile.currency_symbol,
+      monthly_series: monthlySeries,
+      category_breakdown: categoryBreakdown,
+      total_income: fromCents(totalInc),
+      total_expenses: fromCents(totalExp),
+      total_savings: fromCents(totalSav),
+      average_savings_rate_pct: avgRate.toFixed(2),
+    };
+  },
+
+  exportCsvString(): string {
+    const txs = this.listTransactions();
+    const escapeCell = (raw: string | null | undefined): string => {
+      let s = String(raw ?? "");
+      if (/^[=+\-@\t\r]/.test(s)) {
+        s = `'${s}`;
+      }
+      if (/[",\n\r]/.test(s)) {
+        return `"${s.replace(/"/g, '""')}"`;
+      }
+      return s;
+    };
+
+    const header = [
+      "Date",
+      "Type",
+      "Category",
+      "Amount",
+      "Currency",
+      "Merchant",
+      "Notes",
+      "Source",
+    ].join(",");
+    const rows = txs.map((t) =>
+      [
+        escapeCell(t.occurred_on),
+        escapeCell(t.type),
+        escapeCell(t.category_name),
+        escapeCell(t.amount),
+        escapeCell(t.currency_code),
+        escapeCell(t.merchant),
+        escapeCell(t.notes),
+        escapeCell(t.source),
+      ].join(","),
+    );
+    return [header, ...rows].join("\n");
+  },
+
+  exportFullBackupJson(): string {
+    const vault = loadVault();
+    return JSON.stringify(vault, null, 2);
+  },
+
+  importFullBackupJson(rawJson: string): void {
+    const parsed = JSON.parse(rawJson) as OnDeviceVault;
+    if (!parsed || typeof parsed !== "object" || !parsed.profile) {
+      throw new Error("Invalid Balancio backup file.");
+    }
+    saveVault(parsed);
+  },
+
+  // AI Conversation Persistence
+  listConversations(): AIConversation[] {
+    const vault = loadVault();
+    return [...vault.ai_conversations].sort((a, b) =>
+      b.updated_at.localeCompare(a.updated_at),
+    );
+  },
+
+  listMessages(conversationId: string): AIMessage[] {
+    const vault = loadVault();
+    return vault.ai_messages
+      .filter((m) => m.conversation_id === conversationId)
+      .sort((a, b) => a.created_at.localeCompare(b.created_at));
+  },
+
+  ensureConversation(conversationId?: string, firstPrompt?: string): AIConversation {
+    const vault = loadVault();
+    if (conversationId) {
+      const found = vault.ai_conversations.find((c) => c.id === conversationId);
+      if (found) return found;
+    }
+    const created: AIConversation = {
+      id: uid(),
+      title: (firstPrompt || "Financial Chat").slice(0, 48),
+      updated_at: new Date().toISOString(),
+    };
+    vault.ai_conversations.push(created);
+    saveVault(vault);
+    return created;
+  },
+
+  appendMessage(msg: Omit<AIMessage, "id" | "created_at">): AIMessage {
+    const vault = loadVault();
+    const created: AIMessage = {
+      ...msg,
+      id: uid(),
+      created_at: new Date().toISOString(),
+    };
+    vault.ai_messages.push(created);
+    const conv = vault.ai_conversations.find((c) => c.id === msg.conversation_id);
+    if (conv) conv.updated_at = created.created_at;
+    saveVault(vault);
+    return created;
+  },
+
+  resolvePendingMessage(
+    messageId: string,
+    decision: "confirm" | "reject",
+  ): { message: AIMessage; data_mutated: boolean } {
+    const vault = loadVault();
+    const msg = vault.ai_messages.find((m) => m.id === messageId);
+    if (!msg || !msg.pending_action) {
+      throw new Error("Pending confirmation message not found.");
+    }
+    if (msg.confirmation_status !== "pending") {
+      return { message: { ...msg }, data_mutated: false };
+    }
+
+    if (decision === "reject") {
+      msg.confirmation_status = "rejected";
+      msg.content = `${msg.content}\n\n*(Cancelled — ledger unchanged.)*`;
+      saveVault(vault);
+      return { message: { ...msg }, data_mutated: false };
+    }
+
+    const action: PendingActionPayload = msg.pending_action;
+    const data = action.data || {};
+    if (action.action_type === "add_transaction") {
+      this.createTransaction({
+        type: (data.type as "income" | "expense" | "deduction") || "expense",
+        amount: Number(data.amount || 0),
+        category_name: String(data.category_name || "Other"),
+        occurred_on: String(data.occurred_on || todayIsoDate()),
+        merchant: data.merchant ? String(data.merchant) : undefined,
+        notes: data.notes ? String(data.notes) : "Added via Balancio AI",
+        source: "ai_confirmed",
+      });
+    } else if (action.action_type === "apply_recommended_budgets") {
+      this.applyBudgetRecommendations(
+        String(data.period_month || todayIsoDate().slice(0, 7)),
+      );
+    } else if (action.action_type === "create_savings_goal") {
+      this.createSavingsGoal({
+        name: String(data.name || "Savings Goal"),
+        target_amount: Number(data.target_amount || 0),
+        monthly_contribution_target: data.monthly_contribution_target
+          ? Number(data.monthly_contribution_target)
+          : null,
+        is_protected: true,
+      });
+    }
+
+    // Re-load vault because createTransaction/etc saved updates
+    const updatedVault = loadVault();
+    const updatedMsg = updatedVault.ai_messages.find((m) => m.id === messageId)!;
+    updatedMsg.confirmation_status = "confirmed";
+    updatedMsg.content = `${updatedMsg.content}\n\n*(Confirmed & saved to your phone ledger.)*`;
+    saveVault(updatedVault);
+    return { message: { ...updatedMsg }, data_mutated: true };
+  },
+};

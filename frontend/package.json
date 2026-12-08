@@ -5,11 +5,18 @@
   "scripts": {
     "dev": "next dev --port 3000",
     "build": "next build",
+    "build:mobile": "MOBILE_EXPORT=1 NEXT_PUBLIC_APP_MODE=on_device next build",
+    "android:sync": "npx cap sync android",
     "start": "next start --port 3000",
     "lint": "next lint",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@capacitor/android": "^9.1.1",
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/cli": "^9.1.1",
+    "@capacitor/core": "^9.1.1",
+    "@capacitor/status-bar": "^9.0.2",
     "@radix-ui/react-slot": "^1.1.1",
     "@supabase/ssr": "^0.5.2",
     "@supabase/supabase-js": "^2.48.1",

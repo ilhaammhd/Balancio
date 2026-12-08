@@ -276,8 +276,12 @@ export default function SettingsPage() {
           </Card>
 
           <div className="space-y-6 lg:col-span-5">
-            {/* Mobile App Installation (PWA) */}
-            <InstallAppCard />
+            {/* On-Phone Vault, AI Keys & Backup */}
+            <InstallAppCard
+              onKeysUpdated={() => {
+                void api.getAiStatus().then(setAiStatus).catch(() => {});
+              }}
+            />
 
             {/* AI Configuration */}
             <Card>

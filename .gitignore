@@ -40,3 +40,14 @@ Thumbs.db
 .idea/
 *.log
 
+# Android / Capacitor Build Artifacts (source android/ project is tracked)
+frontend/android/.gradle/
+frontend/android/build/
+frontend/android/app/build/
+frontend/android/capacitor-cordova-android-plugins/
+frontend/android/local.properties
+frontend/android/app/src/main/assets/public/
+*.apk
+*.aab
+
+

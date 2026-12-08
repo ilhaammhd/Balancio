@@ -1,6 +1,27 @@
-# Balancio — Production Deployment Guide
+# Balancio — Android App & Deployment Guide
 
-## 1. Supabase Setup (Database & Authentication)
+## 0. Standalone Android Mobile App (`Balancio.apk` — $0 Forever, No Website Needed)
+
+Balancio ships as a **100% On-Phone Standalone Android App** (`frontend/android` via Capacitor + on-device IndexedDB/LocalStorage vault + exact paise financial engine + direct on-phone multi-key Gemini AI failover). **No website, no Vercel, no Render, and no Supabase server are required.**
+
+### Direct 1-Tap Download & Install on Android
+1. Open **https://github.com/ilhaammhd/Balancio/releases/latest** on your Android phone.
+2. Tap **`Balancio.apk`** to download and open it to install.
+3. Optional: In the app, go to **Settings -> On-Phone Vault & AI Keys** and paste 1 or more comma-separated free Google AI Studio (`GEMINI_API_KEYS`) keys for conversational AI (stored strictly inside your phone).
+
+### Build `Balancio.apk` Locally (Requires Node 20 + Java 21 + Android SDK)
+```bash
+cd frontend
+npm ci
+npm run build:mobile
+npx cap sync android
+cd android && ./gradlew assembleDebug
+# Output APK: frontend/android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+---
+
+## 1. Optional Cloud Stack: Supabase Setup (Database & Authentication)
 
 1. Create a Supabase project at https://supabase.com.
 2. In **SQL Editor**, run the migrations strictly in order:

@@ -1,3 +1,11 @@
+import {
+  getOnDeviceAiStatus,
+  sendOnDeviceAiChat,
+} from "@/lib/on-device/gemini-ai";
+import {
+  hydrateVaultFromIndexedDb,
+  onDeviceDb,
+} from "@/lib/on-device/ledger-db";
 import { createBrowserSupabaseClient } from "@/lib/supabase/client";
 import type {
   AIConversation,
@@ -31,6 +39,23 @@ export interface BackendHealth {
   };
 }
 
+export function isOnDeviceMode(): boolean {
+  if (process.env.NEXT_PUBLIC_APP_MODE === "on_device") {
+    return true;
+  }
+  if (typeof window !== "undefined") {
+    const win = window as Window & { Capacitor?: unknown };
+    if (
+      Boolean(win.Capacitor) ||
+      window.location.protocol === "capacitor:" ||
+      window.location.protocol === "file:"
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function getApiBaseUrl(): string {
   return process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 }
@@ -39,7 +64,7 @@ async function getAuthHeaders(): Promise<Record<string, string>> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
-  if (typeof window !== "undefined") {
+  if (typeof window !== "undefined" && !isOnDeviceMode()) {
     const supabase = createBrowserSupabaseClient();
     if (supabase) {
       const { data } = await supabase.auth.getSession();
@@ -82,11 +107,47 @@ async function apiRequest<T>(
   return (await response.json()) as T;
 }
 
+function triggerTextDownload(
+  content: string,
+  filename: string,
+  mimeType: string,
+): void {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
 export async function fetchBackendHealth(): Promise<{
   ok: boolean;
   data?: BackendHealth;
   error?: string;
 }> {
+  if (isOnDeviceMode()) {
+    await hydrateVaultFromIndexedDb();
+    const ai = getOnDeviceAiStatus();
+    return {
+      ok: true,
+      data: {
+        status: "ok",
+        app_name: "Balancio Mobile (On-Device)",
+        version: "1.0.0",
+        environment: "android-on-device",
+        default_currency: "INR",
+        default_currency_symbol: "₹",
+        integrations: {
+          database_configured: true,
+          supabase_configured: false,
+          ai_configured: ai.llm_configured,
+        },
+      },
+    };
+  }
   try {
     const data = await apiRequest<BackendHealth>("/api/v1/health");
     return { ok: true, data };
@@ -102,18 +163,37 @@ export async function fetchBackendHealth(): Promise<{
 }
 
 export const api = {
-  getDashboard: (month?: string) =>
-    apiRequest<DashboardData>(
+  getDashboard: async (month?: string): Promise<DashboardData> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      const ai = getOnDeviceAiStatus();
+      return onDeviceDb.getDashboard(month, ai.llm_configured);
+    }
+    return apiRequest<DashboardData>(
       `/api/v1/dashboard${month ? `?month=${encodeURIComponent(month)}` : ""}`,
-    ),
+    );
+  },
 
-  getProfile: () => apiRequest<Profile>("/api/v1/profile"),
-  updateProfile: (payload: Partial<Profile>) =>
-    apiRequest<Profile>("/api/v1/profile", {
+  getProfile: async (): Promise<Profile> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      return onDeviceDb.getProfile();
+    }
+    return apiRequest<Profile>("/api/v1/profile");
+  },
+
+  updateProfile: async (payload: Partial<Profile>): Promise<Profile> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      return onDeviceDb.updateProfile(payload);
+    }
+    return apiRequest<Profile>("/api/v1/profile", {
       method: "PUT",
       body: JSON.stringify(payload),
-    }),
-  completeOnboarding: (payload: {
+    });
+  },
+
+  completeOnboarding: async (payload: {
     full_name?: string;
     currency_code?: string;
     currency_symbol?: string;
@@ -124,35 +204,70 @@ export const api = {
     monthly_savings_target?: number | null;
     commitments?: { title: string; amount: number; due_day: number }[];
     categories?: string[];
-  }) =>
-    apiRequest<Profile>("/api/v1/onboarding", {
+  }): Promise<Profile> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      return onDeviceDb.completeOnboarding(payload);
+    }
+    return apiRequest<Profile>("/api/v1/onboarding", {
       method: "POST",
       body: JSON.stringify(payload),
-    }),
+    });
+  },
 
-  toggleDemoMode: (enabled: boolean) =>
-    apiRequest<Profile>("/api/v1/demo/toggle", {
+  toggleDemoMode: async (enabled: boolean): Promise<Profile> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      return onDeviceDb.toggleDemoMode(enabled);
+    }
+    return apiRequest<Profile>("/api/v1/demo/toggle", {
       method: "POST",
       body: JSON.stringify({ enabled }),
-    }),
-  resetDemoData: () =>
-    apiRequest<Profile>("/api/v1/demo/reset", { method: "POST" }),
+    });
+  },
 
-  listCategories: () => apiRequest<Category[]>("/api/v1/categories"),
-  createCategory: (payload: { name: string; kind: "expense" | "income" | "both" }) =>
-    apiRequest<Category>("/api/v1/categories", {
+  resetDemoData: async (): Promise<Profile> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      return onDeviceDb.resetDemoData();
+    }
+    return apiRequest<Profile>("/api/v1/demo/reset", { method: "POST" });
+  },
+
+  listCategories: async (): Promise<Category[]> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      return onDeviceDb.listCategories();
+    }
+    return apiRequest<Category[]>("/api/v1/categories");
+  },
+
+  createCategory: async (payload: {
+    name: string;
+    kind: "expense" | "income" | "both";
+  }): Promise<Category> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      return onDeviceDb.createCategory(payload);
+    }
+    return apiRequest<Category>("/api/v1/categories", {
       method: "POST",
       body: JSON.stringify(payload),
-    }),
+    });
+  },
 
-  listTransactions: (params?: {
+  listTransactions: async (params?: {
     search?: string;
     type?: string;
     category_name?: string;
     month?: string;
     start_date?: string;
     end_date?: string;
-  }) => {
+  }): Promise<Transaction[]> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      return onDeviceDb.listTransactions(params);
+    }
     const qs = new URLSearchParams();
     if (params?.search) qs.set("search", params.search);
     if (params?.type && params.type !== "all") qs.set("type", params.type);
@@ -164,19 +279,26 @@ export const api = {
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return apiRequest<Transaction[]>(`/api/v1/transactions${suffix}`);
   },
-  createTransaction: (payload: {
+
+  createTransaction: async (payload: {
     type: "income" | "expense" | "deduction";
     amount: number;
     category_name: string;
     occurred_on: string;
     merchant?: string;
     notes?: string;
-  }) =>
-    apiRequest<Transaction>("/api/v1/transactions", {
+  }): Promise<Transaction> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      return onDeviceDb.createTransaction(payload);
+    }
+    return apiRequest<Transaction>("/api/v1/transactions", {
       method: "POST",
       body: JSON.stringify(payload),
-    }),
-  updateTransaction: (
+    });
+  },
+
+  updateTransaction: async (
     id: string,
     payload: Partial<{
       type: "income" | "expense" | "deduction";
@@ -186,16 +308,35 @@ export const api = {
       merchant: string;
       notes: string;
     }>,
-  ) =>
-    apiRequest<Transaction>(`/api/v1/transactions/${id}`, {
+  ): Promise<Transaction> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      return onDeviceDb.updateTransaction(id, payload);
+    }
+    return apiRequest<Transaction>(`/api/v1/transactions/${id}`, {
       method: "PUT",
       body: JSON.stringify(payload),
-    }),
-  deleteTransaction: (id: string) =>
-    apiRequest<void>(`/api/v1/transactions/${id}`, { method: "DELETE" }),
+    });
+  },
 
-  listIncome: () => apiRequest<IncomeRecord[]>("/api/v1/income"),
-  createIncome: (payload: {
+  deleteTransaction: async (id: string): Promise<void> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      onDeviceDb.deleteTransaction(id);
+      return;
+    }
+    return apiRequest<void>(`/api/v1/transactions/${id}`, { method: "DELETE" });
+  },
+
+  listIncome: async (): Promise<IncomeRecord[]> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      return onDeviceDb.listIncome();
+    }
+    return apiRequest<IncomeRecord[]>("/api/v1/income");
+  },
+
+  createIncome: async (payload: {
     source_name: string;
     amount: number;
     expected_amount?: number;
@@ -203,14 +344,26 @@ export const api = {
     is_recurring_salary: boolean;
     record_transaction: boolean;
     notes?: string;
-  }) =>
-    apiRequest<IncomeRecord>("/api/v1/income", {
+  }): Promise<IncomeRecord> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      return onDeviceDb.createIncome(payload);
+    }
+    return apiRequest<IncomeRecord>("/api/v1/income", {
       method: "POST",
       body: JSON.stringify(payload),
-    }),
+    });
+  },
 
-  listCommitments: () => apiRequest<Commitment[]>("/api/v1/commitments"),
-  createCommitment: (payload: {
+  listCommitments: async (): Promise<Commitment[]> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      return onDeviceDb.listCommitments();
+    }
+    return apiRequest<Commitment[]>("/api/v1/commitments");
+  },
+
+  createCommitment: async (payload: {
     title: string;
     amount: number;
     category_name: string;
@@ -219,55 +372,127 @@ export const api = {
     frequency: string;
     reserve_in_safe_spend: boolean;
     notes?: string;
-  }) =>
-    apiRequest<Commitment>("/api/v1/commitments", {
+  }): Promise<Commitment> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      return onDeviceDb.createCommitment(payload);
+    }
+    return apiRequest<Commitment>("/api/v1/commitments", {
       method: "POST",
       body: JSON.stringify(payload),
-    }),
-  payCommitment: (id: string, record_expense_transaction = true) =>
-    apiRequest<Commitment>(`/api/v1/commitments/${id}/pay`, {
+    });
+  },
+
+  payCommitment: async (
+    id: string,
+    record_expense_transaction = true,
+  ): Promise<Commitment> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      return onDeviceDb.payCommitment(id, record_expense_transaction);
+    }
+    return apiRequest<Commitment>(`/api/v1/commitments/${id}/pay`, {
       method: "POST",
       body: JSON.stringify({ record_expense_transaction }),
-    }),
-  deleteCommitment: (id: string) =>
-    apiRequest<void>(`/api/v1/commitments/${id}`, { method: "DELETE" }),
+    });
+  },
 
-  listBudgets: (month?: string) =>
-    apiRequest<Budget[]>(
+  deleteCommitment: async (id: string): Promise<void> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      onDeviceDb.deleteCommitment(id);
+      return;
+    }
+    return apiRequest<void>(`/api/v1/commitments/${id}`, { method: "DELETE" });
+  },
+
+  listBudgets: async (month?: string): Promise<Budget[]> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      return onDeviceDb.listBudgets(month);
+    }
+    return apiRequest<Budget[]>(
       `/api/v1/budgets${month ? `?month=${encodeURIComponent(month)}` : ""}`,
-    ),
-  getBudgetStatuses: (month?: string) =>
-    apiRequest<BudgetStatusItem[]>(
+    );
+  },
+
+  getBudgetStatuses: async (month?: string): Promise<BudgetStatusItem[]> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      return onDeviceDb.getBudgetStatuses(month);
+    }
+    return apiRequest<BudgetStatusItem[]>(
       `/api/v1/budgets/status${month ? `?month=${encodeURIComponent(month)}` : ""}`,
-    ),
-  getBudgetRecommendations: (month?: string) =>
-    apiRequest<SmartFinancialPlan>(
+    );
+  },
+
+  getBudgetRecommendations: async (
+    month?: string,
+  ): Promise<SmartFinancialPlan> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      return onDeviceDb.getBudgetRecommendations(month);
+    }
+    return apiRequest<SmartFinancialPlan>(
       `/api/v1/budgets/recommendations${month ? `?month=${encodeURIComponent(month)}` : ""}`,
-    ),
-  applyBudgetRecommendations: (period_month: string, categories?: string[]) =>
-    apiRequest<Budget[]>("/api/v1/budgets/recommendations/apply", {
+    );
+  },
+
+  applyBudgetRecommendations: async (
+    period_month: string,
+    categories?: string[],
+  ): Promise<Budget[]> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      return onDeviceDb.applyBudgetRecommendations(period_month, categories);
+    }
+    return apiRequest<Budget[]>("/api/v1/budgets/recommendations/apply", {
       method: "POST",
       body: JSON.stringify({ period_month, categories }),
-    }),
-  createBudget: (payload: {
+    });
+  },
+
+  createBudget: async (payload: {
     category_name: string;
     period_month: string;
     limit_amount: number;
     alert_threshold_pct?: number;
     notes?: string;
-  }) =>
-    apiRequest<Budget>("/api/v1/budgets", {
+  }): Promise<Budget> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      return onDeviceDb.createBudget(payload);
+    }
+    return apiRequest<Budget>("/api/v1/budgets", {
       method: "POST",
       body: JSON.stringify(payload),
-    }),
-  deleteBudget: (id: string) =>
-    apiRequest<void>(`/api/v1/budgets/${id}`, { method: "DELETE" }),
+    });
+  },
 
-  getSavings: () =>
-    apiRequest<{ goals: SavingsGoal[]; contributions: SavingsContribution[] }>(
-      "/api/v1/savings",
-    ),
-  createSavingsGoal: (payload: {
+  deleteBudget: async (id: string): Promise<void> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      onDeviceDb.deleteBudget(id);
+      return;
+    }
+    return apiRequest<void>(`/api/v1/budgets/${id}`, { method: "DELETE" });
+  },
+
+  getSavings: async (): Promise<{
+    goals: SavingsGoal[];
+    contributions: SavingsContribution[];
+  }> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      return onDeviceDb.getSavings();
+    }
+    return apiRequest<{
+      goals: SavingsGoal[];
+      contributions: SavingsContribution[];
+    }>("/api/v1/savings");
+  },
+
+  createSavingsGoal: async (payload: {
     name: string;
     target_amount: number;
     current_amount?: number;
@@ -275,29 +500,66 @@ export const api = {
     monthly_contribution_target?: number | null;
     is_protected?: boolean;
     notes?: string;
-  }) =>
-    apiRequest<SavingsGoal>("/api/v1/savings/goals", {
+  }): Promise<SavingsGoal> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      return onDeviceDb.createSavingsGoal(payload);
+    }
+    return apiRequest<SavingsGoal>("/api/v1/savings/goals", {
       method: "POST",
       body: JSON.stringify(payload),
-    }),
-  deleteSavingsGoal: (id: string) =>
-    apiRequest<void>(`/api/v1/savings/goals/${id}`, { method: "DELETE" }),
-  createSavingsContribution: (payload: {
+    });
+  },
+
+  deleteSavingsGoal: async (id: string): Promise<void> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      onDeviceDb.deleteSavingsGoal(id);
+      return;
+    }
+    return apiRequest<void>(`/api/v1/savings/goals/${id}`, {
+      method: "DELETE",
+    });
+  },
+
+  createSavingsContribution: async (payload: {
     goal_id: string;
     amount: number;
     contributed_on: string;
     allocation_type: "reserve" | "external_transfer";
     notes?: string;
-  }) =>
-    apiRequest<SavingsContribution>("/api/v1/savings/contributions", {
+  }): Promise<SavingsContribution> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      return onDeviceDb.createSavingsContribution(payload);
+    }
+    return apiRequest<SavingsContribution>("/api/v1/savings/contributions", {
       method: "POST",
       body: JSON.stringify(payload),
-    }),
+    });
+  },
 
-  getReports: (months = 6) =>
-    apiRequest<ReportsData>(`/api/v1/reports?months=${months}`),
+  getReports: async (months = 6): Promise<ReportsData> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      return onDeviceDb.getReports(months);
+    }
+    return apiRequest<ReportsData>(`/api/v1/reports?months=${months}`);
+  },
+
   getCsvExportUrl: () => `${getApiBaseUrl()}/api/v1/reports/export.csv`,
+
   downloadCsv: async () => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      const csv = onDeviceDb.exportCsvString();
+      triggerTextDownload(
+        csv,
+        `balancio-ledger-${new Date().toISOString().slice(0, 10)}.csv`,
+        "text/csv;charset=utf-8",
+      );
+      return;
+    }
     const authHeaders = await getAuthHeaders();
     const res = await fetch(`${getApiBaseUrl()}/api/v1/reports/export.csv`, {
       headers: authHeaders,
@@ -316,16 +578,62 @@ export const api = {
     URL.revokeObjectURL(url);
   },
 
-  getAiStatus: () => apiRequest<AIStatus>("/api/v1/ai/status"),
-  listConversations: () => apiRequest<AIConversation[]>("/api/v1/ai/conversations"),
-  listMessages: (conversationId: string) =>
-    apiRequest<AIMessage[]>(`/api/v1/ai/conversations/${conversationId}/messages`),
-  sendAiChat: (payload: {
+  downloadFullBackupJson: async () => {
+    await hydrateVaultFromIndexedDb();
+    const json = onDeviceDb.exportFullBackupJson();
+    triggerTextDownload(
+      json,
+      `balancio-backup-${new Date().toISOString().slice(0, 10)}.json`,
+      "application/json;charset=utf-8",
+    );
+  },
+
+  restoreFullBackupJson: async (rawJson: string) => {
+    await hydrateVaultFromIndexedDb();
+    onDeviceDb.importFullBackupJson(rawJson);
+  },
+
+  getAiStatus: async (): Promise<AIStatus> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      return getOnDeviceAiStatus();
+    }
+    return apiRequest<AIStatus>("/api/v1/ai/status");
+  },
+
+  listConversations: async (): Promise<AIConversation[]> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      return onDeviceDb.listConversations();
+    }
+    return apiRequest<AIConversation[]>("/api/v1/ai/conversations");
+  },
+
+  listMessages: async (conversationId: string): Promise<AIMessage[]> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      return onDeviceDb.listMessages(conversationId);
+    }
+    return apiRequest<AIMessage[]>(
+      `/api/v1/ai/conversations/${conversationId}/messages`,
+    );
+  },
+
+  sendAiChat: async (payload: {
     message: string;
     conversation_id?: string;
     active_month?: string;
-  }) =>
-    apiRequest<{
+  }): Promise<{
+    conversation_id: string;
+    user_message: AIMessage;
+    assistant_message: AIMessage;
+    data_mutated: boolean;
+  }> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      return sendOnDeviceAiChat(payload);
+    }
+    return apiRequest<{
       conversation_id: string;
       user_message: AIMessage;
       assistant_message: AIMessage;
@@ -333,13 +641,23 @@ export const api = {
     }>("/api/v1/ai/chat", {
       method: "POST",
       body: JSON.stringify(payload),
-    }),
-  confirmAiAction: (messageId: string, decision: "confirm" | "reject") =>
-    apiRequest<{ message: AIMessage; data_mutated: boolean }>(
+    });
+  },
+
+  confirmAiAction: async (
+    messageId: string,
+    decision: "confirm" | "reject",
+  ): Promise<{ message: AIMessage; data_mutated: boolean }> => {
+    if (isOnDeviceMode()) {
+      await hydrateVaultFromIndexedDb();
+      return onDeviceDb.resolvePendingMessage(messageId, decision);
+    }
+    return apiRequest<{ message: AIMessage; data_mutated: boolean }>(
       `/api/v1/ai/confirm/${messageId}`,
       {
         method: "POST",
         body: JSON.stringify({ decision }),
       },
-    ),
+    );
+  },
 };

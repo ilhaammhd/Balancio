@@ -34,10 +34,43 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
   React.useEffect(() => {
     if (typeof window === "undefined") return;
 
-    // Register service worker for PWA installability & offline shell
-    if ("serviceWorker" in navigator) {
+    // Register service worker for offline shell (only on http/https origins)
+    if (
+      "serviceWorker" in navigator &&
+      (window.location.protocol === "https:" ||
+        window.location.protocol === "http:")
+    ) {
       navigator.serviceWorker
         .register("/sw.js", { scope: "/" })
+        .catch(() => undefined);
+    }
+
+    // Configure native Android StatusBar & Hardware Back Button when running inside Capacitor APK
+    const win = window as Window & { Capacitor?: { isNativePlatform?: () => boolean } };
+    let removeBackListener: (() => void) | undefined;
+    if (win.Capacitor?.isNativePlatform?.()) {
+      void import("@capacitor/status-bar")
+        .then(async ({ StatusBar, Style }) => {
+          await StatusBar.setBackgroundColor({ color: "#080808" }).catch(() => undefined);
+          await StatusBar.setStyle({ style: Style.Dark }).catch(() => undefined);
+        })
+        .catch(() => undefined);
+
+      void import("@capacitor/app")
+        .then(async ({ App }) => {
+          const handle = await App.addListener("backButton", ({ canGoBack }) => {
+            if (window.location.pathname !== "/" && canGoBack) {
+              window.history.back();
+            } else if (window.location.pathname !== "/") {
+              window.location.href = "/";
+            } else {
+              void App.exitApp();
+            }
+          });
+          removeBackListener = () => {
+            void handle.remove();
+          };
+        })
         .catch(() => undefined);
     }
 
@@ -72,6 +105,7 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener("appinstalled", handleAppInstalled);
 
     return () => {
+      removeBackListener?.();
       mediaQuery.removeEventListener("change", checkStandalone);
       window.removeEventListener("beforeinstallprompt", handleBeforeInstall);
       window.removeEventListener("appinstalled", handleAppInstalled);

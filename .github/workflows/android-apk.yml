@@ -1,0 +1,81 @@
+name: Build Balancio Android APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK Licenses
+        run: yes | sdkmanager --licenses || true
+
+      - name: Install Frontend & Capacitor Dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Build 100% On-Device Mobile Bundle
+        working-directory: frontend
+        run: npm run build:mobile
+
+      - name: Sync Web Bundle into Android Project
+        working-directory: frontend
+        run: npx cap sync android
+
+      - name: Assemble Installable Android APK
+        working-directory: frontend/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ../../Balancio.apk
+
+      - name: Upload Balancio.apk Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Balancio-Android-APK
+          path: Balancio.apk
+          if-no-files-found: error
+
+      - name: Publish Balancio.apk to GitHub Releases
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-latest
+          name: "Balancio Android App (100% On-Phone Offline APK)"
+          body: |
+            ### Balancio — Standalone Android App (`Balancio.apk`)
+            - **100% On-Phone Private Vault:** Runs completely offline on your Android phone with zero website or server hosting ($0/month forever).
+            - **On-Phone Gemini AI Failover:** Optional comma-separated free Google Gemini API keys in **Settings -> On-Phone Vault & AI Keys**.
+            - **Backup & Restore:** Export/Restore full `.json` ledger backups or `.csv` spreadsheets anytime from Settings.
+
+            #### How to Install on Android:
+            1. Tap **`Balancio.apk`** below on your Android phone to download.
+            2. Open the downloaded `Balancio.apk` file (allow *Install unknown apps* if prompted by Android).
+            3. Launch **Balancio** from your app drawer.
+          files: Balancio.apk
+          prerelease: false
+          make_latest: "true"

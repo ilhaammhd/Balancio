@@ -1,29 +1,16 @@
 import type { NextConfig } from "next";
 
+const isMobileExport = process.env.MOBILE_EXPORT === "1";
+
 const nextConfig: NextConfig = {
   reactStrictMode: true,
-  output: process.env.DOCKER_BUILD === "1" ? "standalone" : undefined,
-  async headers() {
-    return [
-      {
-        source: "/sw.js",
-        headers: [
-          {
-            key: "Content-Type",
-            value: "application/javascript; charset=utf-8",
-          },
-          {
-            key: "Cache-Control",
-            value: "no-cache, no-store, must-revalidate",
-          },
-          {
-            key: "Service-Worker-Allowed",
-            value: "/",
-          },
-        ],
-      },
-    ];
-  },
+  output: isMobileExport
+    ? "export"
+    : process.env.DOCKER_BUILD === "1"
+      ? "standalone"
+      : undefined,
+  trailingSlash: isMobileExport,
+  images: isMobileExport ? { unoptimized: true } : undefined,
 };
 
 export default nextConfig;
