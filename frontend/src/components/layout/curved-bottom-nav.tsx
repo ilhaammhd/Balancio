@@ -175,26 +175,26 @@ export function CurvedBottomNav({
         style={{ height: `${SVG_HEIGHT}px` }}
       >
         <div ref={containerRef} className="relative h-full w-full">
-          {/* Curved Liquid Notch SVG Bar (Crisp White Card in Light Mode, Forest Dark in Dark Mode) */}
+          {/* Curved Liquid Notch SVG Bar (Crisp White in Light Mode, Pure Black in Dark Mode) */}
           <svg
             width={width}
             height={SVG_HEIGHT}
             viewBox={`0 0 ${width} ${SVG_HEIGHT}`}
             fill="none"
-            className="pointer-events-none absolute inset-0 h-full w-full drop-shadow-[0_10px_24px_rgba(14,59,46,0.13)]"
+            className="pointer-events-none absolute inset-0 h-full w-full drop-shadow-[0_10px_24px_rgba(14,59,46,0.13)] dark:drop-shadow-[0_12px_28px_rgba(0,0,0,0.85)]"
             aria-hidden="true"
           >
             <path
               d={pathD}
-              className="fill-white stroke-[#E4EAE2] dark:fill-[#0F241C] dark:stroke-white/15"
+              className="fill-white stroke-[#E4EAE2] dark:fill-[#111111] dark:stroke-white/20"
               strokeWidth="1.25"
             />
           </svg>
 
-          {/* Deep Forest Emerald Floating Active Circle Inside the Curved Dip */}
+          {/* Floating Active Circle Inside the Curved Dip (Forest in Light, Pure Black+White Ring in Dark) */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute flex items-center justify-center rounded-full bg-[#0E3B2E] text-white shadow-[0_10px_22px_rgba(14,59,46,0.38)] dark:bg-[#1E6B52] dark:ring-2 dark:ring-white/25"
+            className="pointer-events-none absolute flex items-center justify-center rounded-full bg-[#0E3B2E] text-white shadow-[0_10px_22px_rgba(14,59,46,0.38)] dark:bg-[#0A0A0A] dark:text-white dark:shadow-[0_10px_24px_rgba(0,0,0,0.9)] dark:ring-2 dark:ring-white/85"
             style={{
               width: `${ORB_SIZE}px`,
               height: `${ORB_SIZE}px`,
@@ -236,7 +236,7 @@ export function CurvedBottomNav({
                     className={cn(
                       "text-[10px] font-medium leading-none transition-colors",
                       isSelected
-                        ? "font-semibold text-[#0E3B2E] dark:text-emerald-300"
+                        ? "font-semibold text-[#0E3B2E] dark:text-white"
                         : "text-[#7A8D84] dark:text-white/55",
                     )}
                   >

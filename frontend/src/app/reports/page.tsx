@@ -182,7 +182,7 @@ export default function ReportsPage() {
                 className={cn(
                   "rounded-full py-2 text-xs font-medium transition-all",
                   active
-                    ? "bg-[#0E3B2E] font-semibold text-white shadow-sm dark:bg-[#1E6B52]"
+                    ? "bg-[#0E3B2E] font-semibold text-white shadow-sm dark:bg-white dark:text-black"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -203,14 +203,14 @@ export default function ReportsPage() {
             <div className="solid-surface space-y-3 rounded-3xl p-4">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <PiggyBank className="h-4 w-4 text-[#0E3B2E] dark:text-emerald-300" />
+                  <PiggyBank className="h-4 w-4 text-[#0E3B2E] dark:text-white" />
                   <h2 className="text-sm font-bold text-foreground">
                     Protected Savings Goals
                   </h2>
                 </div>
                 <Link
                   href="/savings"
-                  className="text-xs font-semibold text-[#0E3B2E] underline dark:text-emerald-300"
+                  className="text-xs font-semibold text-[#0E3B2E] underline dark:text-white"
                 >
                   Manage
                 </Link>
@@ -232,7 +232,7 @@ export default function ReportsPage() {
                         <span className="font-semibold text-foreground">
                           {g.name}
                         </span>
-                        <span className="font-bold tabular-nums text-[#0E3B2E] dark:text-emerald-300">
+                        <span className="font-bold tabular-nums text-[#0E3B2E] dark:text-white">
                           {Math.round(Number.parseFloat(g.progress_pct))}%
                         </span>
                       </div>
@@ -284,18 +284,18 @@ export default function ReportsPage() {
                     currency,
                   )}
                 </p>
-                <p className="mt-2 text-xs text-emerald-200">
+                <p className="mt-2 text-xs text-emerald-200 dark:text-neutral-300">
                   Average savings rate: {avgSavingsRate.toFixed(1)}% / month
                 </p>
               </div>
             )}
 
-            {/* Sage Sprout Coaching Callout Matching Mockup */}
+            {/* Coaching Callout (Sage in Light Mode, Pure Monochrome in Dark Mode) */}
             <Link
               href="/budgets"
-              className="flex items-center gap-3 rounded-2xl bg-[#EAF2EC] p-3.5 transition-colors hover:bg-[#E1ECE4] dark:bg-emerald-950/55"
+              className="flex items-center gap-3 rounded-2xl bg-[#EAF2EC] p-3.5 transition-colors hover:bg-[#E1ECE4] dark:border dark:border-white/12 dark:bg-[#141414] dark:hover:bg-[#1A1A1A]"
             >
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#D3E7D9] text-[#0E3B2E] dark:bg-emerald-900/70 dark:text-emerald-200">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#D3E7D9] text-[#0E3B2E] dark:bg-white/12 dark:text-white">
                 <Sprout className="h-5 w-5" />
               </span>
               <div className="min-w-0 flex-1">
@@ -323,7 +323,7 @@ export default function ReportsPage() {
                       ? "Savings Trend"
                       : "Spending Trend"}
                 </h2>
-                <span className="rounded-full bg-[#0E3B2E] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-white dark:bg-[#1E6B52]">
+                <span className="rounded-full bg-[#0E3B2E] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-white dark:bg-white dark:text-black">
                   {formatCurrency(latestBarValue, currency)}
                 </span>
               </div>
@@ -349,8 +349,8 @@ export default function ReportsPage() {
                     <Tooltip
                       cursor={{ fill: "transparent" }}
                       contentStyle={{
-                        backgroundColor: "#0E3B2E",
-                        border: "none",
+                        backgroundColor: isDark ? "#18181B" : "#0E3B2E",
+                        border: isDark ? "1px solid rgba(255,255,255,0.16)" : "none",
                         borderRadius: "10px",
                         fontSize: "11px",
                         color: "#FFFFFF",
@@ -368,10 +368,10 @@ export default function ReportsPage() {
                         const isLatest = idx === trendSeries.length - 1;
                         const fill = isLatest
                           ? isDark
-                            ? "#34D399"
+                            ? "#FAFAFA"
                             : "#0E3B2E"
                           : isDark
-                            ? "#1A3D30"
+                            ? "#3F3F46"
                             : "#A5BEB1";
                         return <Cell key={entry.rawMonth} fill={fill} />;
                       })}

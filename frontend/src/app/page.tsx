@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { useFinance } from "@/components/finance/finance-provider";
 import { AppShell, useMobileShell } from "@/components/layout/app-shell";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import type { Transaction } from "@/lib/types";
@@ -90,57 +91,57 @@ function getCategoryAvatar(tx: Transaction): {
 } {
   if (tx.type === "income") {
     return {
-      bg: "bg-[#DDF3E6] dark:bg-emerald-950",
-      fg: "text-[#0E3B2E] dark:text-emerald-300",
+      bg: "bg-[#DDF3E6] dark:bg-white/15",
+      fg: "text-[#0E3B2E] dark:text-white",
       Icon: Briefcase,
     };
   }
   const cat = tx.category_name.toLowerCase();
   if (cat.includes("subscr") || cat.includes("netflix")) {
     return {
-      bg: "bg-[#FEE2E2] dark:bg-red-950/70",
-      fg: "text-[#DC2626] dark:text-red-300",
+      bg: "bg-[#FEE2E2] dark:bg-neutral-800",
+      fg: "text-[#DC2626] dark:text-neutral-200",
       Icon: Repeat,
     };
   }
   if (cat.includes("food") || cat.includes("grocer") || cat.includes("din")) {
     return {
-      bg: "bg-[#DCFCE7] dark:bg-emerald-950/70",
-      fg: "text-[#15803D] dark:text-emerald-300",
+      bg: "bg-[#DCFCE7] dark:bg-neutral-800",
+      fg: "text-[#15803D] dark:text-neutral-200",
       Icon: Utensils,
     };
   }
   if (cat.includes("travel") || cat.includes("uber") || cat.includes("fuel")) {
     return {
-      bg: "bg-[#FEF3C7] dark:bg-amber-950/70",
-      fg: "text-[#D97706] dark:text-amber-300",
+      bg: "bg-[#FEF3C7] dark:bg-neutral-800",
+      fg: "text-[#D97706] dark:text-neutral-200",
       Icon: Car,
     };
   }
   if (cat.includes("shop")) {
     return {
-      bg: "bg-[#E0E7FF] dark:bg-indigo-950/70",
-      fg: "text-[#4338CA] dark:text-indigo-300",
+      bg: "bg-[#E0E7FF] dark:bg-neutral-800",
+      fg: "text-[#4338CA] dark:text-neutral-200",
       Icon: ShoppingBag,
     };
   }
   if (cat.includes("rent") || cat.includes("home")) {
     return {
-      bg: "bg-[#E0F2FE] dark:bg-sky-950/70",
-      fg: "text-[#0369A1] dark:text-sky-300",
+      bg: "bg-[#E0F2FE] dark:bg-neutral-800",
+      fg: "text-[#0369A1] dark:text-neutral-200",
       Icon: HomeIcon,
     };
   }
   if (cat.includes("health") || cat.includes("medic")) {
     return {
-      bg: "bg-[#CCFBF1] dark:bg-teal-950/70",
-      fg: "text-[#0F766E] dark:text-teal-300",
+      bg: "bg-[#CCFBF1] dark:bg-neutral-800",
+      fg: "text-[#0F766E] dark:text-neutral-200",
       Icon: HeartPulse,
     };
   }
   return {
-    bg: "bg-[#EEF2EE] dark:bg-secondary",
-    fg: "text-[#0E3B2E] dark:text-emerald-200",
+    bg: "bg-[#EEF2EE] dark:bg-neutral-800",
+    fg: "text-[#0E3B2E] dark:text-neutral-200",
     Icon: CreditCard,
   };
 }
@@ -208,7 +209,7 @@ function HomeContent() {
           </p>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1 rounded-full border border-border bg-card px-1.5 py-1 shadow-sm">
+        <div className="flex shrink-0 items-center gap-0.5 rounded-full border border-border bg-card px-1.5 py-1 shadow-sm">
           <button
             type="button"
             onClick={toggleSearch}
@@ -217,6 +218,7 @@ function HomeContent() {
           >
             <Search className="h-4 w-4" />
           </button>
+          <ThemeToggle />
           <button
             type="button"
             onClick={() => setAiOpen(true)}
@@ -224,7 +226,7 @@ function HomeContent() {
             className="relative flex h-8 w-8 items-center justify-center rounded-full text-foreground transition-colors hover:bg-secondary"
           >
             <Bell className="h-4 w-4" />
-            <span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-[#15803D]" />
+            <span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-[#15803D] dark:bg-white" />
           </button>
         </div>
       </div>
@@ -260,14 +262,14 @@ function HomeContent() {
         </div>
       )}
 
-      {/* Screen 1 Mockup: "Your Money, Better Days" Forest Emerald Welcome Hero (when brand-new) */}
+      {/* Screen 1 Mockup: "Your Money, Better Days" Welcome Hero (when brand-new) */}
       {showWelcomeCover && (
         <div className="forest-hero-card relative overflow-hidden rounded-3xl p-5">
           <div className="flex items-center justify-between text-[11px] text-white/75">
             <div className="flex items-center gap-2">
               <span className="font-mono">01 / 03</span>
               <div className="flex items-center gap-1">
-                <span className="h-1 w-6 rounded-full bg-emerald-300" />
+                <span className="h-1 w-6 rounded-full bg-emerald-300 dark:bg-white" />
                 <span className="h-1 w-4 rounded-full bg-white/25" />
                 <span className="h-1 w-4 rounded-full bg-white/25" />
               </div>
@@ -276,7 +278,7 @@ function HomeContent() {
               type="button"
               disabled={enablingDemo}
               onClick={() => void handleEnableDemo()}
-              className="font-medium text-emerald-200 underline hover:text-white"
+              className="font-medium text-emerald-200 underline hover:text-white dark:text-neutral-300"
             >
               {enablingDemo ? "Loading..." : "Try Demo"}
             </button>
@@ -286,7 +288,9 @@ function HomeContent() {
             <h2 className="text-2xl font-bold leading-tight tracking-tight text-white">
               Your Money
               <br />
-              <span className="text-[#C7EDD8]">Better Days</span>
+              <span className="text-[#C7EDD8] dark:text-neutral-300">
+                Better Days
+              </span>
             </h2>
             <p className="max-w-[260px] text-xs leading-relaxed text-white/80">
               Save 10% every month, track daily safe spending, and grow your
@@ -298,7 +302,7 @@ function HomeContent() {
             <button
               type="button"
               onClick={() => setOnboardingOpen(true)}
-              className="flex flex-1 items-center justify-center gap-2 rounded-full bg-white px-4 py-3 text-xs font-semibold text-[#0E3B2E] shadow-md transition-transform active:scale-[0.99]"
+              className="flex flex-1 items-center justify-center gap-2 rounded-full bg-white px-4 py-3 text-xs font-semibold text-[#0E3B2E] shadow-md transition-transform active:scale-[0.99] dark:text-black"
             >
               <span>Get Started</span>
               <ArrowRight className="h-3.5 w-3.5" />
@@ -309,11 +313,11 @@ function HomeContent() {
 
       {snap && dashboard && (
         <>
-          {/* Screen 2 Mockup: Deep Forest Emerald Total Balance Hero Card */}
+          {/* Screen 2 Mockup: Total Balance Hero Card (Forest in Light, Pure Black in Dark) */}
           <div className="forest-hero-card relative overflow-hidden rounded-3xl p-5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-xs font-medium text-white/85">
-                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white/15 text-[11px] font-bold text-emerald-200">
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white/15 text-[11px] font-bold text-emerald-200 dark:text-white">
                   {sym}
                 </span>
                 <span>Total Balance</span>
@@ -334,7 +338,7 @@ function HomeContent() {
               <Link
                 href="/analytics"
                 aria-label="Open Analytics"
-                className="flex h-7 w-7 items-center justify-center rounded-full bg-white/12 text-emerald-200 transition-colors hover:bg-white/20"
+                className="flex h-7 w-7 items-center justify-center rounded-full bg-white/12 text-emerald-200 transition-colors hover:bg-white/20 dark:text-white"
               >
                 <BarChart2 className="h-3.5 w-3.5" />
               </Link>
@@ -357,7 +361,7 @@ function HomeContent() {
               </div>
 
               <div className="shrink-0 text-right">
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-400/20 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-emerald-200">
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-400/20 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-emerald-200 dark:bg-white/15 dark:text-white">
                   &#9650; {snap.savings_rate_pct}%
                 </span>
                 <p className="mt-1 text-[10px] text-white/70">savings rate</p>
@@ -367,7 +371,7 @@ function HomeContent() {
             <div className="mt-4 flex items-center justify-between border-t border-white/12 pt-3 text-[11px] text-white/80">
               <span>
                 Safe daily:{" "}
-                <strong className="font-semibold tabular-nums text-emerald-200">
+                <strong className="font-semibold tabular-nums text-emerald-200 dark:text-white">
                   {hideBalance
                     ? "••••"
                     : `${formatCurrency(snap.daily_safe_to_spend, currency)}/day`}
@@ -433,13 +437,13 @@ function HomeContent() {
             </button>
           </div>
 
-          {/* Soft Sage Coaching Banner Matching Mockup */}
+          {/* Coaching Banner (Sage in Light Mode, Pure Monochrome in Dark Mode) */}
           <button
             type="button"
             onClick={() => setAiOpen(true)}
-            className="flex w-full items-center gap-3 rounded-2xl bg-[#EAF2EC] p-3.5 text-left transition-colors hover:bg-[#E1ECE4] dark:bg-emerald-950/55"
+            className="flex w-full items-center gap-3 rounded-2xl bg-[#EAF2EC] p-3.5 text-left transition-colors hover:bg-[#E1ECE4] dark:border dark:border-white/12 dark:bg-[#141414] dark:hover:bg-[#1A1A1A]"
           >
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#D3E7D9] text-[#0E3B2E] dark:bg-emerald-900/70 dark:text-emerald-200">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#D3E7D9] text-[#0E3B2E] dark:bg-white/12 dark:text-white">
               <Sprout className="h-5 w-5" />
             </span>
             <div className="min-w-0 flex-1">
@@ -478,7 +482,7 @@ function HomeContent() {
                     className="flex items-center justify-between gap-2.5"
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-secondary text-[#0E3B2E] dark:text-emerald-300">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-secondary text-[#0E3B2E] dark:text-white">
                         <Receipt className="h-4 w-4" />
                       </span>
                       <div className="min-w-0">
@@ -498,7 +502,7 @@ function HomeContent() {
                         type="button"
                         disabled={payingId === c.id}
                         onClick={() => void handlePayCommitment(c.id)}
-                        className="inline-flex h-7 items-center gap-1 rounded-full bg-[#0E3B2E] px-2.5 text-[10px] font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+                        className="inline-flex h-7 items-center gap-1 rounded-full bg-[#0E3B2E] px-2.5 text-[10px] font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50 dark:bg-white dark:text-black"
                       >
                         <Check className="h-3 w-3" />
                         <span>Pay</span>
@@ -567,7 +571,7 @@ function HomeContent() {
                           <p
                             className={`text-[13px] font-bold tabular-nums ${
                               isIncome
-                                ? "text-[#15803D] dark:text-emerald-400"
+                                ? "text-[#15803D] dark:text-white"
                                 : "text-foreground"
                             }`}
                           >

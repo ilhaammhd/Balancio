@@ -159,12 +159,12 @@ export function AppShell({ children }: AppShellProps) {
   return (
     <ShellDrawerContext.Provider value={drawerCtx}>
       {/* Outer Studio Wrapper: Full-bleed on mobile phones (< sm), realistic centered Android Phone Simulator on Mac/Desktop (sm+) */}
-      <div className="flex h-[100dvh] w-full items-center justify-center overflow-hidden bg-[#E7ECE5] dark:bg-[#040B08] sm:p-4">
-        <div className="relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground sm:h-[852px] sm:max-h-[94dvh] sm:w-[404px] sm:rounded-[44px] sm:border-[10px] sm:border-[#18221E] sm:shadow-[0_30px_80px_-15px_rgba(11,48,36,0.32)]">
+      <div className="flex h-[100dvh] w-full items-center justify-center overflow-hidden bg-[#E7ECE5] dark:bg-[#000000] sm:p-4">
+        <div className="relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground sm:h-[852px] sm:max-h-[94dvh] sm:w-[404px] sm:rounded-[44px] sm:border-[10px] sm:border-[#18221E] sm:shadow-[0_30px_80px_-15px_rgba(11,48,36,0.32)] dark:sm:border-[#242424] dark:sm:shadow-[0_30px_80px_-15px_rgba(0,0,0,0.95)]">
           {/* Simulated Phone Dynamic Island / Notch Pill (Visible only on Desktop Simulator sm+) */}
           <div className="hidden shrink-0 items-center justify-between bg-background px-6 pb-1 pt-2.5 text-[11px] font-semibold text-foreground sm:flex">
             <span className="tabular-nums">9:41</span>
-            <div className="h-5 w-24 rounded-full bg-[#0D1512]" />
+            <div className="h-5 w-24 rounded-full bg-[#0D1512] dark:bg-[#1C1C1C]" />
             <div className="flex items-center gap-1.5 text-[10px]">
               <span>5G</span>
               <span className="inline-block h-2.5 w-5 rounded-[3px] border border-foreground/60 p-[1px]">
@@ -231,7 +231,7 @@ export function AppShell({ children }: AppShellProps) {
 
           {/* Compact Demo Banner */}
           {isDemo && (
-            <div className="mx-4 mt-1.5 flex shrink-0 items-center justify-between rounded-full bg-[#E6EFE9] px-3 py-1 text-[11px] text-[#0E3B2E] dark:bg-emerald-950/70 dark:text-emerald-200">
+            <div className="mx-4 mt-1.5 flex shrink-0 items-center justify-between rounded-full bg-[#E6EFE9] px-3 py-1 text-[11px] text-[#0E3B2E] dark:border dark:border-white/15 dark:bg-[#161616] dark:text-white">
               <span className="font-medium">
                 <strong>DEMO MODE</strong> &bull; Sample INR data
               </span>
@@ -299,14 +299,16 @@ export function AppShell({ children }: AppShellProps) {
                           className={cn(
                             "flex items-center gap-3 rounded-2xl px-3 py-2.5 text-xs font-medium transition-colors",
                             isActive
-                              ? "bg-[#0E3B2E] text-white"
+                              ? "bg-[#0E3B2E] text-white dark:bg-white dark:text-black"
                               : "text-muted-foreground hover:bg-secondary hover:text-foreground",
                           )}
                         >
                           <Icon
                             className={cn(
                               "h-4 w-4 shrink-0",
-                              isActive ? "text-emerald-300" : "text-muted-foreground",
+                              isActive
+                                ? "text-emerald-300 dark:text-black"
+                                : "text-muted-foreground",
                             )}
                           />
                           <span className="truncate">{item.label}</span>
@@ -316,7 +318,7 @@ export function AppShell({ children }: AppShellProps) {
                   </nav>
                 </div>
 
-                <div className="rounded-2xl bg-[#EBF2EC] p-3 text-[11px] text-[#0E3B2E] dark:bg-emerald-950/60 dark:text-emerald-200">
+                <div className="rounded-2xl bg-[#EBF2EC] p-3 text-[11px] text-[#0E3B2E] dark:border dark:border-white/15 dark:bg-[#161616] dark:text-white">
                   <div className="flex items-center justify-between font-semibold">
                     <span className="flex items-center gap-1.5">
                       <Sparkles className="h-3.5 w-3.5" />
@@ -360,7 +362,7 @@ export function AppShell({ children }: AppShellProps) {
           {toastMessage && (
             <div
               role="status"
-              className="absolute bottom-24 left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-full bg-[#0E3B2E] px-4 py-2 text-xs font-medium text-white shadow-xl"
+              className="absolute bottom-24 left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-full bg-[#0E3B2E] px-4 py-2 text-xs font-medium text-white shadow-xl dark:bg-white dark:text-black"
             >
               {toastMessage}
             </div>

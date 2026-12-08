@@ -28,13 +28,13 @@ export const FOREST_LIGHT_PALETTE = [
   "#D4E2DC", // Mist Sage
 ];
 
-export const FOREST_DARK_PALETTE = [
-  "#34D399", // Emerald Mint
-  "#10B981", // Emerald
-  "#6EE7B7", // Soft Mint
-  "#059669", // Deep Emerald
-  "#A7F3D0", // Pale Mint
-  "#047857", // Forest
+export const DARK_MONO_PALETTE = [
+  "#FAFAFA", // Pure White
+  "#D4D4D8", // Platinum
+  "#A1A1AA", // Silver
+  "#71717A", // Zinc
+  "#52525B", // Graphite
+  "#3F3F46", // Charcoal
 ];
 
 const TOOLTIP_STYLE = {
@@ -54,7 +54,7 @@ export function BalanceSparkline({
 }) {
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === "dark";
-  const strokeColor = isDark ? "#34D399" : "#0E3B2E";
+  const strokeColor = isDark ? "#FAFAFA" : "#0E3B2E";
 
   if (!data || data.length === 0) return null;
 
@@ -103,7 +103,7 @@ export function SpendingDonutChart({
 }) {
   const { resolvedTheme } = useTheme();
   const palette =
-    resolvedTheme === "dark" ? FOREST_DARK_PALETTE : FOREST_LIGHT_PALETTE;
+    resolvedTheme === "dark" ? DARK_MONO_PALETTE : FOREST_LIGHT_PALETTE;
 
   if (categories.length === 0) {
     return (
@@ -231,8 +231,8 @@ export function IncomeVsExpensesChart({
 }) {
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === "dark";
-  const incomeFill = isDark ? "#34D399" : "#0E3B2E";
-  const expenseFill = isDark ? "#1E4D3B" : "#9BB5A8";
+  const incomeFill = isDark ? "#FAFAFA" : "#0E3B2E";
+  const expenseFill = isDark ? "#52525B" : "#9BB5A8";
 
   if (!data || data.length === 0) {
     return (
