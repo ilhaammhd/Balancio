@@ -28,6 +28,10 @@ import {
   Utensils,
 } from "lucide-react";
 import { useFinance } from "@/components/finance/finance-provider";
+import {
+  NotificationsSheet,
+  useNotificationsState,
+} from "@/components/finance/notifications-panel";
 import { AppShell, useMobileShell } from "@/components/layout/app-shell";
 import { BrandLogo } from "@/components/ui/brand-logo";
 import { Button } from "@/components/ui/button";
@@ -163,6 +167,9 @@ function HomeContent() {
   const [hideBalance, setHideBalance] = React.useState(false);
   const [payingId, setPayingId] = React.useState<string | null>(null);
   const [enablingDemo, setEnablingDemo] = React.useState(false);
+  const [notificationsOpen, setNotificationsOpen] = React.useState(false);
+  const { notifications, seenIds, unreadCount, markAllRead } =
+    useNotificationsState(dashboard);
 
   async function handlePayCommitment(id: string) {
     setPayingId(id);
@@ -223,12 +230,14 @@ function HomeContent() {
           </button>
           <button
             type="button"
-            onClick={() => setAiOpen(true)}
-            aria-label="Open AI Accountant"
+            onClick={() => setNotificationsOpen(true)}
+            aria-label="Open notifications"
             className="relative flex h-8 w-8 items-center justify-center rounded-full text-foreground transition-colors hover:bg-secondary"
           >
             <Bell className="h-4 w-4" />
-            <span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-[#15803D] dark:bg-white" />
+            {unreadCount > 0 && (
+              <span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-[#15803D] dark:bg-white" />
+            )}
           </button>
         </div>
       </div>
@@ -593,6 +602,15 @@ function HomeContent() {
           </div>
         </>
       )}
+
+      <NotificationsSheet
+        open={notificationsOpen}
+        onClose={() => setNotificationsOpen(false)}
+        notifications={notifications}
+        seenIds={seenIds}
+        unreadCount={unreadCount}
+        onMarkAllRead={markAllRead}
+      />
     </div>
   );
 }
