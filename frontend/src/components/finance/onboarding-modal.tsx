@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { CalendarDays, Check, Plus, Sparkles, Trash2 } from "lucide-react";
 import { useFinance } from "@/components/finance/finance-provider";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -13,16 +13,93 @@ interface OnboardingModalProps {
   onOpenChange: (open: boolean) => void;
 }
 
+const QUICK_BILL_PRESETS = ["Rent", "Loan / EMI", "Wi-Fi / Mobile", "Electricity"];
+const QUICK_CATEGORY_CHIPS = ["Gym", "Fuel", "Education", "Family", "Subscriptions"];
+
+function ordinalDay(day: number): string {
+  const mod100 = day % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${day}th`;
+  switch (day % 10) {
+    case 1:
+      return `${day}st`;
+    case 2:
+      return `${day}nd`;
+    case 3:
+      return `${day}rd`;
+    default:
+      return `${day}th`;
+  }
+}
+
+function computeNextPaydayPreview(
+  salaryDayStr: string,
+  exactPaydayStr: string,
+): { dateLabel: string; daysLeft: number } {
+  const now = new Date();
+  const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const months = [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+  ];
+
+  let targetYear = now.getFullYear();
+  let targetMonth = now.getMonth(); // 0-based
+  let targetDay = 1;
+
+  if (exactPaydayStr && /^\d{4}-\d{2}-\d{2}$/.test(exactPaydayStr)) {
+    const [y, m, d] = exactPaydayStr.split("-").map(Number);
+    targetYear = y;
+    targetMonth = m - 1;
+    targetDay = d;
+  } else {
+    const rawDay = Math.min(31, Math.max(1, Number.parseInt(salaryDayStr, 10) || 1));
+    const maxThisMonth = new Date(targetYear, targetMonth + 1, 0).getDate();
+    const clampedThisMonth = Math.min(rawDay, maxThisMonth);
+    const candidateUtc = Date.UTC(targetYear, targetMonth, clampedThisMonth);
+
+    if (candidateUtc >= todayUtc) {
+      targetDay = clampedThisMonth;
+    } else {
+      if (targetMonth === 11) {
+        targetYear += 1;
+        targetMonth = 0;
+      } else {
+        targetMonth += 1;
+      }
+      const maxNextMonth = new Date(targetYear, targetMonth + 1, 0).getDate();
+      targetDay = Math.min(rawDay, maxNextMonth);
+    }
+  }
+
+  const targetUtc = Date.UTC(targetYear, targetMonth, targetDay);
+  const diffDays = Math.max(1, Math.round((targetUtc - todayUtc) / 86_400_000));
+  const dateLabel = `${String(targetDay).padStart(2, "0")} ${months[targetMonth]} ${targetYear}`;
+  return { dateLabel, daysLeft: diffDays };
+}
+
 export function OnboardingModal({ open, onOpenChange }: OnboardingModalProps) {
   const { dashboard, notifyDataMutated } = useFinance();
   const profile = dashboard?.profile;
+  const sym = profile?.currency_symbol || "₹";
 
   const [fullName, setFullName] = React.useState("");
   const [startingBalance, setStartingBalance] = React.useState("");
   const [monthlyIncome, setMonthlyIncome] = React.useState("");
-  const [salaryDay, setSalaryDay] = React.useState("1");
+  const [salaryDay, setSalaryDay] = React.useState("5");
   const [nextPayday, setNextPayday] = React.useState("");
+  const [showCustomPayday, setShowCustomPayday] = React.useState(false);
   const [savingsTarget, setSavingsTarget] = React.useState("");
+  const [selectedChips, setSelectedChips] = React.useState<string[]>([]);
   const [customCategories, setCustomCategories] = React.useState("");
   const [commitments, setCommitments] = React.useState<
     { title: string; amount: string; due_day: string }[]
@@ -39,14 +116,38 @@ export function OnboardingModal({ open, onOpenChange }: OnboardingModalProps) {
         : "",
     );
     setMonthlyIncome(profile.monthly_income_expected || "");
-    setSalaryDay(profile.salary_day ? String(profile.salary_day) : "1");
+    setSalaryDay(profile.salary_day ? String(profile.salary_day) : "5");
     setNextPayday(profile.next_payday || "");
+    setShowCustomPayday(Boolean(profile.next_payday));
     setSavingsTarget(profile.monthly_savings_target || "");
   }, [open, profile]);
 
-  function addCommitmentRow() {
-    setCommitments((prev) => [...prev, { title: "", amount: "", due_day: "5" }]);
+  function addCommitmentRow(presetTitle = "") {
+    setCommitments((prev) => [
+      ...prev,
+      { title: presetTitle, amount: "", due_day: "5" },
+    ]);
   }
+
+  function toggleCategoryChip(chip: string) {
+    setSelectedChips((prev) =>
+      prev.includes(chip) ? prev.filter((c) => c !== chip) : [...prev, chip],
+    );
+  }
+
+  // Live Plain-English Safe-Spend Preview
+  const balanceNum = Math.max(0, Number.parseFloat(startingBalance || "0") || 0);
+  const totalBillsNum = commitments.reduce((sum, c) => {
+    const val = Number.parseFloat(c.amount || "0");
+    return sum + (Number.isFinite(val) && val > 0 ? val : 0);
+  }, 0);
+  const freeToSpendNum = balanceNum - totalBillsNum;
+  const paydayPreview = computeNextPaydayPreview(
+    salaryDay,
+    showCustomPayday ? nextPayday : "",
+  );
+  const dailySafeNum =
+    freeToSpendNum > 0 ? freeToSpendNum / paydayPreview.daysLeft : 0;
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -59,24 +160,28 @@ export function OnboardingModal({ open, onOpenChange }: OnboardingModalProps) {
         .map((c) => ({
           title: c.title.trim(),
           amount: Number.parseFloat(c.amount),
-          due_day: Math.min(31, Math.max(1, Number.parseInt(c.due_day, 10) || 1)),
+          due_day: Math.min(
+            31,
+            Math.max(1, Number.parseInt(c.due_day, 10) || 1),
+          ),
         }));
 
-      const extraCats = customCategories
+      const typedCats = customCategories
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean);
+      const extraCats = Array.from(new Set([...selectedChips, ...typedCats]));
 
       await api.completeOnboarding({
         full_name: fullName.trim(),
         currency_code: profile?.currency_code || "INR",
-        currency_symbol: profile?.currency_symbol || "₹",
+        currency_symbol: sym,
         starting_balance: Number.parseFloat(startingBalance || "0") || 0,
         monthly_income_expected: monthlyIncome
           ? Number.parseFloat(monthlyIncome)
           : null,
         salary_day: salaryDay ? Number.parseInt(salaryDay, 10) : null,
-        next_payday: nextPayday || null,
+        next_payday: showCustomPayday && nextPayday ? nextPayday : null,
         monthly_savings_target: savingsTarget
           ? Number.parseFloat(savingsTarget)
           : null,
@@ -86,7 +191,9 @@ export function OnboardingModal({ open, onOpenChange }: OnboardingModalProps) {
       notifyDataMutated();
       onOpenChange(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save onboarding.");
+      setError(
+        err instanceof Error ? err.message : "Failed to save your setup.",
+      );
     } finally {
       setSaving(false);
     }
@@ -96,80 +203,147 @@ export function OnboardingModal({ open, onOpenChange }: OnboardingModalProps) {
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      title="Personal Financial Setup"
-      description="Enter your current position in INR (₹). Optional fields can be skipped and updated anytime in Settings."
+      title="Quick Money Setup"
+      description="Answer 3 simple questions so Balancio knows how much you can safely spend every day without running short before payday."
       className="max-w-xl"
     >
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-muted-foreground">
-              Your Name (optional)
-            </label>
-            <Input
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              placeholder="e.g. Amit"
-            />
+        {/* Step 1: Current Money */}
+        <div className="space-y-3 rounded-xl border border-border bg-background/40 p-3.5">
+          <div className="flex items-center gap-2">
+            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-primary text-[11px] font-bold text-primary-foreground">
+              1
+            </span>
+            <p className="text-xs font-semibold text-foreground">
+              About You &amp; Your Current Money
+            </p>
           </div>
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-muted-foreground">
-              Starting Available Balance (₹)
-            </label>
-            <Input
-              type="number"
-              step="0.01"
-              value={startingBalance}
-              onChange={(e) => setStartingBalance(e.target.value)}
-              placeholder="0.00"
-              className="font-mono"
-            />
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <label className="block text-xs font-medium text-foreground">
+                Your Name <span className="text-muted-foreground">(optional)</span>
+              </label>
+              <Input
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder="e.g. Ilhaam"
+              />
+              <p className="text-[11px] text-muted-foreground">
+                Shown on your personal dashboard.
+              </p>
+            </div>
+
+            <div className="space-y-1">
+              <label className="block text-xs font-medium text-foreground">
+                Money You Have Right Now ({sym})
+              </label>
+              <Input
+                type="number"
+                step="0.01"
+                value={startingBalance}
+                onChange={(e) => setStartingBalance(e.target.value)}
+                placeholder="e.g. 15000"
+                className="font-mono"
+              />
+              <p className="text-[11px] text-muted-foreground">
+                Total cash in your bank + wallet today.
+              </p>
+            </div>
           </div>
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-3">
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-muted-foreground">
-              Expected Monthly Income (₹)
-            </label>
-            <Input
-              type="number"
-              step="0.01"
-              min="0"
-              value={monthlyIncome}
-              onChange={(e) => setMonthlyIncome(e.target.value)}
-              placeholder="Optional"
-              className="font-mono"
-            />
+        {/* Step 2: Salary & Payday */}
+        <div className="space-y-3 rounded-xl border border-border bg-background/40 p-3.5">
+          <div className="flex items-center gap-2">
+            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-primary text-[11px] font-bold text-primary-foreground">
+              2
+            </span>
+            <p className="text-xs font-semibold text-foreground">
+              Your Monthly Salary &amp; Payday{" "}
+              <span className="font-normal text-muted-foreground">(optional)</span>
+            </p>
           </div>
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-muted-foreground">
-              Salary Day (1–31)
-            </label>
-            <Input
-              type="number"
-              min="1"
-              max="31"
-              value={salaryDay}
-              onChange={(e) => setSalaryDay(e.target.value)}
-            />
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <label className="block text-xs font-medium text-foreground">
+                Monthly Salary / Income ({sym})
+              </label>
+              <Input
+                type="number"
+                step="0.01"
+                min="0"
+                value={monthlyIncome}
+                onChange={(e) => setMonthlyIncome(e.target.value)}
+                placeholder="e.g. 45000"
+                className="font-mono"
+              />
+              <p className="text-[11px] text-muted-foreground">
+                Used to suggest your 50/30/20 spending &amp; SIP plan.
+              </p>
+            </div>
+
+            <div className="space-y-1">
+              <label className="block text-xs font-medium text-foreground">
+                Which Date Do You Get Paid?
+              </label>
+              <select
+                value={salaryDay}
+                onChange={(e) => setSalaryDay(e.target.value)}
+                className="flex h-9 w-full rounded-lg border border-input bg-background px-3 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+              >
+                {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                  <option key={d} value={String(d)}>
+                    Every {ordinalDay(d)} of the month
+                  </option>
+                ))}
+              </select>
+              <div className="flex items-center justify-between pt-0.5 text-[11px] text-muted-foreground">
+                <span className="flex items-center gap-1">
+                  <CalendarDays className="h-3 w-3 text-foreground" />
+                  Next: <strong className="text-foreground">{paydayPreview.dateLabel}</strong> ({paydayPreview.daysLeft}d)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowCustomPayday((v) => !v)}
+                  className="underline hover:text-foreground"
+                >
+                  {showCustomPayday ? "Use monthly day" : "Pick exact date"}
+                </button>
+              </div>
+            </div>
           </div>
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-muted-foreground">
-              Next Payday
-            </label>
-            <Input
-              type="date"
-              value={nextPayday}
-              onChange={(e) => setNextPayday(e.target.value)}
-            />
-          </div>
+
+          {showCustomPayday && (
+            <div className="space-y-1 border-t border-border pt-2.5">
+              <label className="block text-xs font-medium text-foreground">
+                Exact Next Payday Date
+              </label>
+              <Input
+                type="date"
+                value={nextPayday}
+                onChange={(e) => setNextPayday(e.target.value)}
+              />
+            </div>
+          )}
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-muted-foreground">
-              Monthly Savings Target (₹, optional)
+        {/* Step 3: Monthly Bills & Savings Goal */}
+        <div className="space-y-3 rounded-xl border border-border bg-background/40 p-3.5">
+          <div className="flex items-center gap-2">
+            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-primary text-[11px] font-bold text-primary-foreground">
+              3
+            </span>
+            <p className="text-xs font-semibold text-foreground">
+              Bills to Set Aside &amp; Monthly Savings{" "}
+              <span className="font-normal text-muted-foreground">(optional)</span>
+            </p>
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-xs font-medium text-foreground">
+              Monthly Savings Goal ({sym})
             </label>
             <Input
               type="number"
@@ -177,95 +351,204 @@ export function OnboardingModal({ open, onOpenChange }: OnboardingModalProps) {
               min="0"
               value={savingsTarget}
               onChange={(e) => setSavingsTarget(e.target.value)}
-              placeholder="e.g. 10000"
+              placeholder="e.g. 10000 (how much you want to save each month)"
               className="font-mono"
             />
           </div>
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-muted-foreground">
-              Extra Categories (comma separated)
+
+          <div className="space-y-2 border-t border-border pt-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-medium text-foreground">
+                  Upcoming Monthly Bills (Rent, EMI, Wi-Fi)
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  Balancio locks this bill money first so you don&apos;t spend it by mistake.
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 gap-1 px-2.5 text-xs"
+                onClick={() => addCommitmentRow("")}
+              >
+                <Plus className="h-3 w-3" />
+                Add Bill
+              </Button>
+            </div>
+
+            {/* 1-Tap Quick Bill Presets */}
+            <div className="flex flex-wrap gap-1.5">
+              {QUICK_BILL_PRESETS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => addCommitmentRow(preset)}
+                  className="rounded-full border border-border bg-card px-2.5 py-1 text-[11px] text-muted-foreground transition-colors hover:border-foreground/40 hover:text-foreground"
+                >
+                  + {preset}
+                </button>
+              ))}
+            </div>
+
+            {commitments.length > 0 && (
+              <div className="space-y-2 pt-1">
+                <div className="grid grid-cols-12 gap-2 px-0.5 text-[10px] font-medium text-muted-foreground">
+                  <span className="col-span-5">Bill Name</span>
+                  <span className="col-span-4">Amount ({sym})</span>
+                  <span className="col-span-2">Due Day</span>
+                  <span className="col-span-1" />
+                </div>
+                {commitments.map((c, idx) => (
+                  <div key={idx} className="grid grid-cols-12 items-center gap-2">
+                    <Input
+                      className="col-span-5 h-8 text-xs"
+                      placeholder="e.g. House Rent"
+                      value={c.title}
+                      onChange={(e) => {
+                        const next = [...commitments];
+                        next[idx].title = e.target.value;
+                        setCommitments(next);
+                      }}
+                    />
+                    <Input
+                      className="col-span-4 h-8 font-mono text-xs"
+                      type="number"
+                      placeholder="e.g. 5000"
+                      value={c.amount}
+                      onChange={(e) => {
+                        const next = [...commitments];
+                        next[idx].amount = e.target.value;
+                        setCommitments(next);
+                      }}
+                    />
+                    <Input
+                      className="col-span-2 h-8 text-xs"
+                      type="number"
+                      min="1"
+                      max="31"
+                      placeholder="5"
+                      value={c.due_day}
+                      onChange={(e) => {
+                        const next = [...commitments];
+                        next[idx].due_day = e.target.value;
+                        setCommitments(next);
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="col-span-1 h-8 w-8 text-muted-foreground hover:text-destructive"
+                      onClick={() =>
+                        setCommitments((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                      aria-label="Remove bill"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Easy Spending Tags */}
+          <div className="space-y-1.5 border-t border-border pt-2.5">
+            <label className="block text-xs font-medium text-foreground">
+              Add Extra Spending Categories{" "}
+              <span className="font-normal text-muted-foreground">
+                (Food, Travel, Shopping &amp; Bills are already included)
+              </span>
             </label>
+            <div className="flex flex-wrap gap-1.5 pb-1">
+              {QUICK_CATEGORY_CHIPS.map((chip) => {
+                const active = selectedChips.includes(chip);
+                return (
+                  <button
+                    key={chip}
+                    type="button"
+                    onClick={() => toggleCategoryChip(chip)}
+                    className={`flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] transition-colors ${
+                      active
+                        ? "border-primary bg-primary text-primary-foreground font-medium"
+                        : "border-border bg-card text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {active ? <Check className="h-3 w-3" /> : "+"}
+                    <span>{chip}</span>
+                  </button>
+                );
+              })}
+            </div>
             <Input
               value={customCategories}
               onChange={(e) => setCustomCategories(e.target.value)}
-              placeholder="e.g. Subscriptions, Gym"
+              placeholder="Or type your own (e.g. Coffee, Pet Care)"
+              className="h-8 text-xs"
             />
           </div>
         </div>
 
-        <div className="space-y-2 rounded-lg border border-border bg-background/40 p-3">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium">
-              Fixed Monthly Commitments (optional)
-            </span>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-7 gap-1 px-2 text-xs"
-              onClick={addCommitmentRow}
-            >
-              <Plus className="h-3 w-3" />
-              Add Bill
-            </Button>
+        {/* Live Plain-English Summary Preview */}
+        <div className="rounded-xl border border-primary/35 bg-card p-3.5 text-xs">
+          <div className="flex items-center gap-1.5 font-semibold text-foreground">
+            <Sparkles className="h-3.5 w-3.5 text-highlight" />
+            <span>Your Live Safe-to-Spend Preview</span>
           </div>
-          {commitments.length === 0 ? (
-            <p className="text-[11px] text-muted-foreground">
-              Add rent, EMIs, electricity, or internet bills so they are reserved automatically before calculating daily safe spend.
-            </p>
-          ) : (
-            <div className="space-y-2">
-              {commitments.map((c, idx) => (
-                <div key={idx} className="grid grid-cols-12 gap-2">
-                  <Input
-                    className="col-span-5 h-8 text-xs"
-                    placeholder="Title (e.g. Rent)"
-                    value={c.title}
-                    onChange={(e) => {
-                      const next = [...commitments];
-                      next[idx].title = e.target.value;
-                      setCommitments(next);
-                    }}
-                  />
-                  <Input
-                    className="col-span-4 h-8 font-mono text-xs"
-                    type="number"
-                    placeholder="Amount"
-                    value={c.amount}
-                    onChange={(e) => {
-                      const next = [...commitments];
-                      next[idx].amount = e.target.value;
-                      setCommitments(next);
-                    }}
-                  />
-                  <Input
-                    className="col-span-2 h-8 text-xs"
-                    type="number"
-                    min="1"
-                    max="31"
-                    placeholder="Day"
-                    value={c.due_day}
-                    onChange={(e) => {
-                      const next = [...commitments];
-                      next[idx].due_day = e.target.value;
-                      setCommitments(next);
-                    }}
-                  />
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="col-span-1 h-8 w-8 text-muted-foreground hover:text-destructive"
-                    onClick={() =>
-                      setCommitments((prev) => prev.filter((_, i) => i !== idx))
-                    }
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </Button>
-                </div>
-              ))}
+          <div className="mt-2 grid grid-cols-3 gap-2 text-[11px]">
+            <div className="rounded-lg border border-border bg-background/60 p-2">
+              <p className="text-muted-foreground">Cash Today</p>
+              <p className="mt-0.5 font-mono text-sm font-semibold text-foreground">
+                {sym}
+                {balanceNum.toLocaleString("en-IN", { maximumFractionDigits: 0 })}
+              </p>
             </div>
-          )}
+            <div className="rounded-lg border border-border bg-background/60 p-2">
+              <p className="text-muted-foreground">Kept for Bills</p>
+              <p className="mt-0.5 font-mono text-sm font-semibold text-foreground">
+                -{sym}
+                {totalBillsNum.toLocaleString("en-IN", { maximumFractionDigits: 0 })}
+              </p>
+            </div>
+            <div className="rounded-lg border border-primary/40 bg-primary/10 p-2">
+              <p className="text-muted-foreground">Safe Per Day</p>
+              <p className="mt-0.5 font-mono text-sm font-bold text-foreground">
+                {sym}
+                {Math.round(dailySafeNum).toLocaleString("en-IN")}/day
+              </p>
+            </div>
+          </div>
+          <p className="mt-2 text-[11px] text-muted-foreground">
+            {freeToSpendNum >= 0 ? (
+              <>
+                You have{" "}
+                <strong className="text-foreground">
+                  {sym}
+                  {freeToSpendNum.toLocaleString("en-IN", {
+                    maximumFractionDigits: 0,
+                  })}
+                </strong>{" "}
+                free to spend across{" "}
+                <strong className="text-foreground">
+                  {paydayPreview.daysLeft} days
+                </strong>{" "}
+                until your next payday ({paydayPreview.dateLabel}).
+              </>
+            ) : (
+              <>
+                Your upcoming bills exceed your current cash by{" "}
+                <strong className="text-foreground">
+                  {sym}
+                  {Math.abs(freeToSpendNum).toLocaleString("en-IN", {
+                    maximumFractionDigits: 0,
+                  })}
+                </strong>
+                . Add income or adjust bills anytime.
+              </>
+            )}
+          </p>
         </div>
 
         {error && (
@@ -274,7 +557,7 @@ export function OnboardingModal({ open, onOpenChange }: OnboardingModalProps) {
           </p>
         )}
 
-        <div className="flex justify-end gap-2 pt-2">
+        <div className="flex justify-end gap-2 pt-1">
           <Button
             type="button"
             variant="outline"
@@ -283,11 +566,10 @@ export function OnboardingModal({ open, onOpenChange }: OnboardingModalProps) {
             Skip for Now
           </Button>
           <Button type="submit" disabled={saving}>
-            {saving ? "Saving..." : "Save Financial Profile"}
+            {saving ? "Saving..." : "Start Using Balancio"}
           </Button>
         </div>
       </form>
     </Dialog>
   );
 }
-

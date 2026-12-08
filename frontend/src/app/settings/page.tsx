@@ -135,33 +135,33 @@ export default function SettingsPage() {
             size="sm"
             onClick={() => setOnboardingOpen(true)}
           >
-            Re-run Guided Setup
+            Open Quick Money Setup
           </Button>
         </div>
 
         <div className="grid gap-6 lg:grid-cols-12">
           <Card className="lg:col-span-7">
             <CardHeader>
-              <CardTitle>Financial Profile &amp; Preferences</CardTitle>
+              <CardTitle>Your Money &amp; Salary Setup</CardTitle>
               <CardDescription>
-                Salary is never locked—update expected income or payday whenever it changes.
+                Update your starting cash, monthly salary, payday, or savings goal anytime.
               </CardDescription>
             </CardHeader>
             <CardContent>
               <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-muted-foreground">
-                      Name
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-foreground">
+                      Your Name
                     </label>
                     <Input
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
-                      placeholder="Your name"
+                      placeholder="e.g. Ilhaam"
                     />
                   </div>
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-muted-foreground">
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-foreground">
                       Currency
                     </label>
                     <select
@@ -178,48 +178,10 @@ export default function SettingsPage() {
                   </div>
                 </div>
 
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-muted-foreground">
-                      Expected Monthly Salary
-                    </label>
-                    <Input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      value={monthlyIncome}
-                      onChange={(e) => setMonthlyIncome(e.target.value)}
-                      className="font-mono"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-muted-foreground">
-                      Salary Day (1–31)
-                    </label>
-                    <Input
-                      type="number"
-                      min="1"
-                      max="31"
-                      value={salaryDay}
-                      onChange={(e) => setSalaryDay(e.target.value)}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-muted-foreground">
-                      Next Payday
-                    </label>
-                    <Input
-                      type="date"
-                      value={nextPayday}
-                      onChange={(e) => setNextPayday(e.target.value)}
-                    />
-                  </div>
-                </div>
-
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-muted-foreground">
-                      Starting Balance
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-foreground">
+                      Initial Account Balance
                     </label>
                     <Input
                       type="number"
@@ -228,10 +190,68 @@ export default function SettingsPage() {
                       onChange={(e) => setStartingBalance(e.target.value)}
                       className="font-mono"
                     />
+                    <p className="text-[11px] text-muted-foreground">
+                      Cash you had before logging transactions.
+                    </p>
                   </div>
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-muted-foreground">
-                      Monthly Savings Target
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-foreground">
+                      Monthly Salary / Income
+                    </label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={monthlyIncome}
+                      onChange={(e) => setMonthlyIncome(e.target.value)}
+                      placeholder="Optional"
+                      className="font-mono"
+                    />
+                    <p className="text-[11px] text-muted-foreground">
+                      Used to size your 50/30/20 spending &amp; SIP plan.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-foreground">
+                      Monthly Payday Date (1–31)
+                    </label>
+                    <Input
+                      type="number"
+                      min="1"
+                      max="31"
+                      value={salaryDay}
+                      onChange={(e) => setSalaryDay(e.target.value)}
+                      placeholder="e.g. 5"
+                    />
+                    <p className="text-[11px] text-muted-foreground">
+                      Which day of the month you usually get paid.
+                    </p>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-foreground">
+                      Exact Next Payday{" "}
+                      <span className="font-normal text-muted-foreground">
+                        (optional)
+                      </span>
+                    </label>
+                    <Input
+                      type="date"
+                      value={nextPayday}
+                      onChange={(e) => setNextPayday(e.target.value)}
+                    />
+                    <p className="text-[11px] text-muted-foreground">
+                      Leave blank to auto-calculate from your payday date.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-foreground">
+                      Monthly Savings Goal
                     </label>
                     <Input
                       type="number"
@@ -239,12 +259,13 @@ export default function SettingsPage() {
                       min="0"
                       value={savingsTarget}
                       onChange={(e) => setSavingsTarget(e.target.value)}
+                      placeholder="e.g. 10000"
                       className="font-mono"
                     />
                   </div>
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-muted-foreground">
-                      Theme
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-foreground">
+                      App Theme
                     </label>
                     <select
                       value={themePref}
@@ -255,7 +276,7 @@ export default function SettingsPage() {
                       }
                       className="flex h-9 w-full rounded-lg border border-input bg-background/80 px-3 text-xs"
                     >
-                      <option value="dark">Dark (Default)</option>
+                      <option value="dark">Dark (Black &amp; White)</option>
                       <option value="light">Light</option>
                       <option value="system">System</option>
                     </select>
