@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Check, Loader2, Send, Sparkles, User, X } from "lucide-react";
+import { Check, Loader2, Menu, Send, Sparkles, User, X } from "lucide-react";
 import Link from "next/link";
 import { FormattedAiMessage } from "@/components/ai/formatted-ai-message";
 import { useFinance } from "@/components/finance/finance-provider";
@@ -23,7 +23,13 @@ const QUICK_PROMPTS = [
   { label: "Afford ₹2,000?", prompt: "Can I afford a purchase of ₹2,000?" },
 ];
 
-export function AIPanel({ onClose }: { onClose?: () => void }) {
+export function AIPanel({
+  onClose,
+  onOpenMenu,
+}: {
+  onClose?: () => void;
+  onOpenMenu?: () => void;
+}) {
   const {
     dashboard,
     activeMonth,
@@ -145,8 +151,18 @@ export function AIPanel({ onClose }: { onClose?: () => void }) {
   return (
     <div className="flex h-full flex-col bg-transparent">
       {/* Panel Header */}
-      <div className="flex items-center justify-between border-b border-border px-4 py-3.5">
+      <div className="flex items-center justify-between border-b border-border px-4 py-3">
         <div className="flex items-center gap-2.5">
+          {onOpenMenu && (
+            <button
+              type="button"
+              onClick={onOpenMenu}
+              aria-label="Open navigation"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-secondary text-foreground transition-colors hover:bg-secondary/80"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+          )}
           <BrandLogo size="sm" />
           <div>
             <p className="text-sm font-semibold tracking-tight text-foreground">

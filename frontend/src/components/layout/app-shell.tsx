@@ -137,10 +137,12 @@ export function AppShell({ children }: AppShellProps) {
 
   const profile = dashboard?.profile;
   const isDemo = Boolean(profile?.demo_mode_enabled);
+  const isFullHeightPage = pathname.startsWith("/ai");
   const isCustomHeaderPage =
     pathname === "/" ||
     pathname.startsWith("/analytics") ||
-    pathname.startsWith("/reports");
+    pathname.startsWith("/reports") ||
+    isFullHeightPage;
 
   const resolvedTitle =
     Object.entries(PAGE_TITLES).find(([prefix]) =>
@@ -244,8 +246,22 @@ export function AppShell({ children }: AppShellProps) {
           )}
 
           {/* Scrollable Mobile Screen Content */}
-          <main className="min-h-0 flex-1 overflow-y-auto px-4 pb-28 pt-2">
-            <div className="mx-auto w-full space-y-4">{children}</div>
+          <main
+            className={cn(
+              "min-h-0 flex-1",
+              isFullHeightPage
+                ? "flex flex-col overflow-hidden px-3 pb-[92px] pt-2"
+                : "overflow-y-auto px-4 pb-28 pt-2",
+            )}
+          >
+            <div
+              className={cn(
+                "mx-auto w-full",
+                isFullHeightPage ? "flex min-h-0 flex-1 flex-col" : "space-y-4",
+              )}
+            >
+              {children}
+            </div>
           </main>
 
           {/* Slide-Over Full App Menu Drawer (inside phone frame) */}
@@ -350,7 +366,7 @@ export function AppShell({ children }: AppShellProps) {
           <CurvedBottomNav
             aiOpen={aiOpen}
             txModalOpen={txModalOpen}
-            onOpenAi={() => setAiOpen(true)}
+            onNavigateTab={() => setAiOpen(false)}
             onAddTransaction={() => openTxModal("expense")}
           />
 

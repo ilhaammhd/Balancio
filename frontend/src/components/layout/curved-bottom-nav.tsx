@@ -9,8 +9,8 @@ import { cn } from "@/lib/utils";
 interface CurvedBottomNavProps {
   aiOpen: boolean;
   txModalOpen: boolean;
-  onOpenAi: () => void;
   onAddTransaction: () => void;
+  onNavigateTab?: () => void;
 }
 
 interface TabDef {
@@ -60,8 +60,8 @@ function buildNotchedBarPath(width: number, cx: number): string {
 export function CurvedBottomNav({
   aiOpen,
   txModalOpen,
-  onOpenAi,
   onAddTransaction,
+  onNavigateTab,
 }: CurvedBottomNavProps) {
   const pathname = usePathname();
   const containerRef = React.useRef<HTMLDivElement | null>(null);
@@ -150,7 +150,7 @@ export function CurvedBottomNav({
       key: "ai",
       label: "AI",
       ariaLabel: "AI Accountant",
-      onClick: onOpenAi,
+      href: "/ai",
       icon: Bot,
     },
     {
@@ -250,6 +250,7 @@ export function CurvedBottomNav({
                   <Link
                     key={tab.key}
                     href={tab.href}
+                    onClick={onNavigateTab}
                     aria-label={tab.ariaLabel}
                     aria-current={isSelected ? "page" : undefined}
                     className="flex h-full w-full items-end justify-center pb-2.5 focus:outline-none"

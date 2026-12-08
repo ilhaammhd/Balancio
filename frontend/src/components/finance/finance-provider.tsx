@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { usePathname, useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 import type { DashboardData } from "@/lib/types";
 
@@ -38,12 +39,14 @@ function currentMonthStr(): string {
 }
 
 export function FinanceProvider({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
+  const pathname = usePathname();
   const [activeMonth, setActiveMonth] = React.useState<string>(currentMonthStr);
   const [dashboard, setDashboard] = React.useState<DashboardData | null>(null);
   const [loading, setLoading] = React.useState<boolean>(true);
   const [error, setError] = React.useState<string | null>(null);
   const [dataVersion, setDataVersion] = React.useState<number>(0);
-  const [aiOpen, setAiOpen] = React.useState<boolean>(false);
+  const [aiOpenState, setAiOpenState] = React.useState<boolean>(false);
   const [pendingPrompt, setPendingPrompt] = React.useState<string | null>(null);
   const [txModalOpen, setTxModalOpen] = React.useState<boolean>(false);
   const [txDefaultType, setTxDefaultType] = React.useState<
@@ -52,11 +55,19 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const [onboardingOpen, setOnboardingOpen] = React.useState<boolean>(false);
   const [toastMessage, setToastMessage] = React.useState<string | null>(null);
 
-  React.useEffect(() => {
-    if (typeof window !== "undefined" && window.innerWidth >= 1280) {
-      setAiOpen(true);
-    }
-  }, []);
+  const setAiOpen = React.useCallback(
+    (open: boolean) => {
+      if (open) {
+        setAiOpenState(false);
+        if (!pathname.startsWith("/ai")) {
+          router.push("/ai");
+        }
+      } else {
+        setAiOpenState(false);
+      }
+    },
+    [pathname, router],
+  );
 
   const refreshDashboard = React.useCallback(async () => {
     try {
@@ -80,10 +91,16 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     setDataVersion((v) => v + 1);
   }, []);
 
-  const askAccountant = React.useCallback((prompt: string) => {
-    setAiOpen(true);
-    setPendingPrompt(prompt);
-  }, []);
+  const askAccountant = React.useCallback(
+    (prompt: string) => {
+      setPendingPrompt(prompt);
+      setAiOpenState(false);
+      if (!pathname.startsWith("/ai")) {
+        router.push("/ai");
+      }
+    },
+    [pathname, router],
+  );
 
   const clearPendingPrompt = React.useCallback(() => {
     setPendingPrompt(null);
@@ -118,7 +135,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         refreshDashboard,
         dataVersion,
         notifyDataMutated,
-        aiOpen,
+        aiOpen: aiOpenState,
         setAiOpen,
         pendingPrompt,
         clearPendingPrompt,
