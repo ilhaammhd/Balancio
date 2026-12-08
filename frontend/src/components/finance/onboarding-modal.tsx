@@ -69,8 +69,8 @@ export function OnboardingModal({ open, onOpenChange }: OnboardingModalProps) {
 
       await api.completeOnboarding({
         full_name: fullName.trim(),
-        currency_code: "INR",
-        currency_symbol: "₹",
+        currency_code: profile?.currency_code || "INR",
+        currency_symbol: profile?.currency_symbol || "₹",
         starting_balance: Number.parseFloat(startingBalance || "0") || 0,
         monthly_income_expected: monthlyIncome
           ? Number.parseFloat(monthlyIncome)

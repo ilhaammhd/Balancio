@@ -28,3 +28,15 @@ BEGIN
     ON CONFLICT DO NOTHING;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.provision_default_categories(uuid) FROM PUBLIC;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+        REVOKE ALL ON FUNCTION public.provision_default_categories(uuid) FROM anon;
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+        REVOKE ALL ON FUNCTION public.provision_default_categories(uuid) FROM authenticated;
+    END IF;
+END;
+$$;

@@ -207,8 +207,54 @@ export interface AIStatus {
   message: string;
 }
 
+export interface RecommendedCategoryLimit {
+  category_name: string;
+  tier: "essential" | "discretionary";
+  current_month_spent: string;
+  historical_monthly_avg: string;
+  existing_limit: string | null;
+  recommended_limit: string;
+  recommended_share_pct: string;
+  action: "trim" | "maintain" | "set_cap";
+  rationale: string;
+}
+
+export interface InvestmentBucketRecommendation {
+  bucket_name: string;
+  vehicle_examples: string;
+  allocation_pct: string;
+  monthly_amount: string;
+  purpose: string;
+}
+
+export interface SmartFinancialPlan {
+  period_month: string;
+  currency_code: string;
+  currency_symbol: string;
+  income_basis: string;
+  income_source: string;
+  fixed_commitments_monthly: string;
+  needs_recommended: string;
+  needs_pct: string;
+  wants_recommended: string;
+  wants_pct: string;
+  invest_recommended: string;
+  invest_pct: string;
+  recommended_daily_discretionary: string;
+  emergency_fund_target: string;
+  emergency_fund_current: string;
+  emergency_coverage_months: string;
+  headline: string;
+  coaching_notes: string[];
+  category_recommendations: RecommendedCategoryLimit[];
+  investment_allocations: InvestmentBucketRecommendation[];
+}
+
 export interface PendingActionPayload {
-  action_type: "add_transaction" | "create_savings_goal";
+  action_type:
+    | "add_transaction"
+    | "create_savings_goal"
+    | "apply_recommended_budgets";
   summary: string;
   data: Record<string, unknown>;
 }

@@ -207,8 +207,10 @@ class PostgresFinanceRepository(FinanceRepository):
             ) VALUES
                 (%s, %s, 'income', 52000.00, 'INR', 'Salary', %s, 'Employer Payroll', 'Monthly salary credited', 'salary', true),
                 (gen_random_uuid(), %s, 'expense', 380.00, 'INR', 'Food & Dining', %s, 'Zomato', 'Dinner order', 'manual', true),
-                (gen_random_uuid(), %s, 'expense', 1850.00, 'INR', 'Groceries', %s, 'Blinkit', 'Weekly groceries', 'manual', true),
-                (gen_random_uuid(), %s, 'expense', 1499.00, 'INR', 'Shopping', %s, 'Amazon India', 'Household essentials', 'manual', true)
+                (gen_random_uuid(), %s, 'expense', 1850.00, 'INR', 'Groceries', %s, 'Blinkit', 'Weekly groceries & staples', 'manual', true),
+                (gen_random_uuid(), %s, 'expense', 1499.00, 'INR', 'Shopping', %s, 'Amazon India', 'Household essentials', 'manual', true),
+                (gen_random_uuid(), %s, 'expense', 620.00, 'INR', 'Transport', %s, 'Uber / Metro', 'Weekly commute', 'manual', true),
+                (gen_random_uuid(), %s, 'expense', 890.00, 'INR', 'Food & Dining', %s, 'Blue Tokai & Lunch', 'Coffee and team lunch', 'manual', true)
             """,
             (
                 salary_tx_id,
@@ -220,17 +222,75 @@ class PostgresFinanceRepository(FinanceRepository):
                 max(month_start, today - timedelta(days=2)),
                 user_id,
                 max(month_start, today - timedelta(days=3)),
+                user_id,
+                max(month_start, today - timedelta(days=4)),
+                user_id,
+                max(month_start, today - timedelta(days=5)),
             ),
         )
-        due_rent = min(today + timedelta(days=5), date(today.year, today.month, last_day))
         conn.execute(
             """
-            INSERT INTO public.commitments (
-                user_id, title, amount, currency_code, category_name,
-                due_day, next_due_date, frequency, status, reserve_in_safe_spend, is_demo
-            ) VALUES (%s, 'House Rent', 14500.00, 'INR', 'Bills & Commitments', %s, %s, 'monthly', 'upcoming', true, true)
+            INSERT INTO public.income_records (
+                user_id, source_name, expected_amount, amount, currency_code,
+                received_date, status, is_recurring_salary, transaction_id, notes, is_demo
+            ) VALUES (%s, 'Monthly Salary', 52000.00, 52000.00, 'INR', %s, 'received', true, %s, 'Primary salary', true)
             """,
-            (user_id, due_rent.day, due_rent),
+            (user_id, month_start, salary_tx_id),
+        )
+        for cat, lim in (
+            ("Food & Dining", Decimal("6000.00")),
+            ("Groceries", Decimal("5500.00")),
+            ("Transport", Decimal("3000.00")),
+            ("Shopping", Decimal("4000.00")),
+            ("Bills & Commitments", Decimal("18500.00")),
+        ):
+            conn.execute(
+                """
+                INSERT INTO public.budgets (
+                    user_id, category_name, period_month, limit_amount,
+                    currency_code, alert_threshold_pct, is_demo
+                ) VALUES (%s, %s, %s, %s, 'INR', 80.00, true)
+                ON CONFLICT DO NOTHING
+                """,
+                (user_id, cat, month_start, lim),
+            )
+
+        due_rent = min(today + timedelta(days=5), date(today.year, today.month, last_day))
+        due_elec = min(today + timedelta(days=8), date(today.year, today.month, last_day))
+        due_fiber = min(today + timedelta(days=11), date(today.year, today.month, last_day))
+        for title, amt, dd, nd in (
+            ("House Rent", Decimal("14500.00"), due_rent.day, due_rent),
+            ("Electricity Bill", Decimal("1650.00"), due_elec.day, due_elec),
+            ("Airtel Fiber & Mobile", Decimal("999.00"), due_fiber.day, due_fiber),
+        ):
+            conn.execute(
+                """
+                INSERT INTO public.commitments (
+                    user_id, title, amount, currency_code, category_name,
+                    due_day, next_due_date, frequency, status, reserve_in_safe_spend, is_demo
+                ) VALUES (%s, %s, %s, 'INR', 'Bills & Commitments', %s, %s, 'monthly', 'upcoming', true, true)
+                """,
+                (user_id, title, amt, dd, nd),
+            )
+
+        goal_id = str(uuid.uuid4())
+        target_dt = date(today.year + (1 if today.month > 6 else 0), ((today.month + 5) % 12) + 1, 28)
+        conn.execute(
+            """
+            INSERT INTO public.savings_goals (
+                id, user_id, name, target_amount, current_amount, currency_code,
+                target_date, monthly_contribution_target, is_protected, status, notes, is_demo
+            ) VALUES (%s, %s, 'Emergency Buffer (3 Months)', 100000.00, 10000.00, 'INR', %s, 10000.00, true, 'active', 'Protected liquid reserve', true)
+            """,
+            (goal_id, user_id, target_dt),
+        )
+        conn.execute(
+            """
+            INSERT INTO public.savings_contributions (
+                user_id, goal_id, amount, contributed_on, allocation_type, notes, is_demo
+            ) VALUES (%s, %s, 10000.00, %s, 'reserve', 'Monthly protected savings allocation', true)
+            """,
+            (user_id, goal_id, month_start + timedelta(days=1)),
         )
 
     def toggle_demo_mode(self, user_id: str, enabled: bool) -> ProfileOut:
@@ -279,14 +339,21 @@ class PostgresFinanceRepository(FinanceRepository):
             ]
 
     def create_category(self, user_id: str, data: CategoryCreate) -> CategoryOut:
+        cleaned_name = data.name.strip()
         with self._connect() as conn:
+            dup = conn.execute(
+                "SELECT 1 FROM public.categories WHERE user_id = %s AND lower(btrim(name)) = lower(%s) AND kind = %s AND is_archived = false",
+                (user_id, cleaned_name, data.kind),
+            ).fetchone()
+            if dup is not None:
+                raise ValueError(f"Category '{cleaned_name}' ({data.kind}) already exists.")
             r = conn.execute(
                 """
                 INSERT INTO public.categories (user_id, name, kind, color, icon, is_default)
                 VALUES (%s, %s, %s, %s, 'tag', false)
                 RETURNING *
                 """,
-                (user_id, data.name.strip(), data.kind, data.color),
+                (user_id, cleaned_name, data.kind, data.color),
             ).fetchone()
             conn.commit()
             assert r is not None
@@ -409,12 +476,40 @@ class PostgresFinanceRepository(FinanceRepository):
 
     def delete_transaction(self, user_id: str, tx_id: str, *, is_demo: bool) -> bool:
         with self._connect() as conn:
+            linked_contribs = conn.execute(
+                "SELECT id, goal_id, amount FROM public.savings_contributions WHERE transaction_id = %s AND user_id = %s AND is_demo = %s",
+                (tx_id, user_id, is_demo),
+            ).fetchall()
             cur = conn.execute(
                 "DELETE FROM public.transactions WHERE id = %s AND user_id = %s AND is_demo = %s",
                 (tx_id, user_id, is_demo),
             )
+            if cur.rowcount <= 0:
+                conn.commit()
+                return False
+            for sc in linked_contribs:
+                goal_row = conn.execute(
+                    "SELECT current_amount, target_amount, status FROM public.savings_goals WHERE id = %s AND user_id = %s",
+                    (sc["goal_id"], user_id),
+                ).fetchone()
+                if goal_row:
+                    rolled_back = max(
+                        Decimal("0.00"),
+                        q2(Decimal(goal_row["current_amount"]) - Decimal(sc["amount"])),
+                    )
+                    target_amt = Decimal(goal_row["target_amount"])
+                    new_status = (
+                        "active"
+                        if goal_row["status"] == "completed" and rolled_back < target_amt
+                        else goal_row["status"]
+                    )
+                    conn.execute(
+                        "UPDATE public.savings_goals SET current_amount = %s, status = %s WHERE id = %s",
+                        (rolled_back, new_status, sc["goal_id"]),
+                    )
+                conn.execute("DELETE FROM public.savings_contributions WHERE id = %s", (sc["id"],))
             conn.commit()
-            return cur.rowcount > 0
+            return True
 
     def list_income_records(self, user_id: str, *, is_demo: bool) -> list[IncomeRecordOut]:
         with self._connect() as conn:
@@ -444,22 +539,31 @@ class PostgresFinanceRepository(FinanceRepository):
     ) -> IncomeRecordOut:
         profile = self.get_or_create_profile(user_id)
         tx_id: Optional[str] = None
-        if data.record_transaction:
-            tx = self.create_transaction(
-                user_id,
-                TransactionCreate(
-                    type="income",
-                    amount=data.amount,
-                    category_name="Salary" if data.is_recurring_salary else "Other Income",
-                    occurred_on=data.received_date,
-                    merchant=data.source_name,
-                    notes=data.notes,
-                    source="salary" if data.is_recurring_salary else "manual",
-                ),
-                is_demo=is_demo,
-            )
-            tx_id = tx.id
+        amt = q2(data.amount)
         with self._connect() as conn:
+            if data.record_transaction:
+                tx_row = conn.execute(
+                    """
+                    INSERT INTO public.transactions (
+                        user_id, type, amount, currency_code, category_name,
+                        occurred_on, merchant, notes, source, is_demo
+                    ) VALUES (%s, 'income', %s, %s, %s, %s, %s, %s, %s, %s)
+                    RETURNING id
+                    """,
+                    (
+                        user_id,
+                        amt,
+                        profile.currency_code,
+                        "Salary" if data.is_recurring_salary else "Other Income",
+                        data.received_date,
+                        data.source_name.strip(),
+                        data.notes.strip() if data.notes else None,
+                        "salary" if data.is_recurring_salary else "manual",
+                        is_demo,
+                    ),
+                ).fetchone()
+                if tx_row:
+                    tx_id = str(tx_row["id"])
             r = conn.execute(
                 """
                 INSERT INTO public.income_records (
@@ -472,7 +576,7 @@ class PostgresFinanceRepository(FinanceRepository):
                     user_id,
                     data.source_name.strip(),
                     q2(data.expected_amount) if data.expected_amount is not None else None,
-                    q2(data.amount),
+                    amt,
                     profile.currency_code,
                     data.received_date,
                     data.is_recurring_salary,
@@ -658,38 +762,45 @@ class PostgresFinanceRepository(FinanceRepository):
     def pay_commitment(
         self, user_id: str, commitment_id: str, req: CommitmentPayRequest, *, is_demo: bool
     ) -> Optional[CommitmentOut]:
+        profile = self.get_or_create_profile(user_id)
         with self._connect() as conn:
             existing = conn.execute(
                 "SELECT * FROM public.commitments WHERE id = %s AND user_id = %s AND is_demo = %s",
                 (commitment_id, user_id, is_demo),
             ).fetchone()
-        if not existing:
-            return None
-        c = self._row_to_commitment(existing)
-        paid_on = req.paid_on or date.today()
-        tx_id: Optional[str] = None
-        if req.record_expense_transaction:
-            tx = self.create_transaction(
-                user_id,
-                TransactionCreate(
-                    type="expense",
-                    amount=c.amount,
-                    category_name=c.category_name,
-                    occurred_on=paid_on,
-                    merchant=c.title,
-                    notes=f"Commitment paid: {c.title}",
-                    source="commitment",
-                ),
-                is_demo=is_demo,
+            if not existing:
+                return None
+            c = self._row_to_commitment(existing)
+            paid_on = req.paid_on or date.today()
+            tx_id: Optional[str] = None
+            if req.record_expense_transaction:
+                tx_row = conn.execute(
+                    """
+                    INSERT INTO public.transactions (
+                        user_id, type, amount, currency_code, category_name,
+                        occurred_on, merchant, notes, source, is_demo
+                    ) VALUES (%s, 'expense', %s, %s, %s, %s, %s, %s, 'commitment', %s)
+                    RETURNING id
+                    """,
+                    (
+                        user_id,
+                        q2(c.amount),
+                        profile.currency_code,
+                        c.category_name,
+                        paid_on,
+                        c.title,
+                        f"Commitment paid: {c.title}",
+                        is_demo,
+                    ),
+                ).fetchone()
+                if tx_row:
+                    tx_id = str(tx_row["id"])
+            new_status = "paid" if c.frequency == "one_time" else "upcoming"
+            new_due = (
+                c.next_due_date
+                if c.frequency == "one_time"
+                else advance_commitment_due_date(c.next_due_date, c.due_day, c.frequency)
             )
-            tx_id = tx.id
-        new_status = "paid" if c.frequency == "one_time" else "upcoming"
-        new_due = (
-            c.next_due_date
-            if c.frequency == "one_time"
-            else advance_commitment_due_date(c.next_due_date, c.due_day, c.frequency)
-        )
-        with self._connect() as conn:
             r = conn.execute(
                 """
                 UPDATE public.commitments
@@ -820,33 +931,39 @@ class PostgresFinanceRepository(FinanceRepository):
     def create_savings_contribution(
         self, user_id: str, data: SavingsContributionCreate, *, is_demo: bool
     ) -> Optional[SavingsContributionOut]:
+        profile = self.get_or_create_profile(user_id)
+        amt = q2(data.amount)
         with self._connect() as conn:
             goal = conn.execute(
                 "SELECT * FROM public.savings_goals WHERE id = %s AND user_id = %s AND is_demo = %s",
                 (data.goal_id, user_id, is_demo),
             ).fetchone()
-        if not goal:
-            return None
-        tx_id: Optional[str] = None
-        if data.allocation_type == "external_transfer":
-            tx = self.create_transaction(
-                user_id,
-                TransactionCreate(
-                    type="expense",
-                    amount=data.amount,
-                    category_name="Savings Transfer",
-                    occurred_on=data.contributed_on,
-                    merchant=goal["name"],
-                    notes=data.notes or f"External transfer to {goal['name']}",
-                    source="savings_transfer",
-                ),
-                is_demo=is_demo,
-            )
-            tx_id = tx.id
-        amt = q2(data.amount)
-        new_cur = q2(Decimal(goal["current_amount"]) + amt)
-        new_status = "completed" if new_cur >= Decimal(goal["target_amount"]) else goal["status"]
-        with self._connect() as conn:
+            if not goal:
+                return None
+            tx_id: Optional[str] = None
+            if data.allocation_type == "external_transfer":
+                tx_row = conn.execute(
+                    """
+                    INSERT INTO public.transactions (
+                        user_id, type, amount, currency_code, category_name,
+                        occurred_on, merchant, notes, source, is_demo
+                    ) VALUES (%s, 'expense', %s, %s, 'Savings Transfer', %s, %s, %s, 'savings_transfer', %s)
+                    RETURNING id
+                    """,
+                    (
+                        user_id,
+                        amt,
+                        profile.currency_code,
+                        data.contributed_on,
+                        goal["name"],
+                        data.notes or f"External transfer to {goal['name']}",
+                        is_demo,
+                    ),
+                ).fetchone()
+                if tx_row:
+                    tx_id = str(tx_row["id"])
+            new_cur = q2(Decimal(goal["current_amount"]) + amt)
+            new_status = "completed" if new_cur >= Decimal(goal["target_amount"]) else goal["status"]
             r = conn.execute(
                 """
                 INSERT INTO public.savings_contributions (

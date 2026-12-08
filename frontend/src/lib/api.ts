@@ -13,6 +13,7 @@ import type {
   ReportsData,
   SavingsContribution,
   SavingsGoal,
+  SmartFinancialPlan,
   Transaction,
 } from "@/lib/types";
 
@@ -239,6 +240,15 @@ export const api = {
     apiRequest<BudgetStatusItem[]>(
       `/api/v1/budgets/status${month ? `?month=${encodeURIComponent(month)}` : ""}`,
     ),
+  getBudgetRecommendations: (month?: string) =>
+    apiRequest<SmartFinancialPlan>(
+      `/api/v1/budgets/recommendations${month ? `?month=${encodeURIComponent(month)}` : ""}`,
+    ),
+  applyBudgetRecommendations: (period_month: string, categories?: string[]) =>
+    apiRequest<Budget[]>("/api/v1/budgets/recommendations/apply", {
+      method: "POST",
+      body: JSON.stringify({ period_month, categories }),
+    }),
   createBudget: (payload: {
     category_name: string;
     period_month: string;

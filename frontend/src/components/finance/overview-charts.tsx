@@ -1,5 +1,6 @@
 "use client";
 
+import { useTheme } from "next-themes";
 import {
   Area,
   AreaChart,
@@ -18,13 +19,22 @@ import {
 import type { CategorySpendItem } from "@/lib/types";
 import { formatCurrency } from "@/lib/utils";
 
-const CHART_COLORS = [
+const LIGHT_CHART_COLORS = [
   "#778D7A", // Sage Green
   "#D4C4A8", // Warm Sand
   "#415A77", // Steel Blue
   "#6885A6", // Light Steel
   "#96A899", // Muted Sage
   "#C86D6D", // Muted Red
+];
+
+const DARK_MONO_CHART_COLORS = [
+  "#FAFAFA", // Pure White
+  "#D4D4D8", // Platinum
+  "#A1A1AA", // Silver Gray
+  "#71717A", // Zinc Gray
+  "#52525B", // Charcoal
+  "#3F3F46", // Deep Graphite
 ];
 
 const TOOLTIP_STYLE = {
@@ -42,6 +52,10 @@ export function BalanceSparkline({
   data: { date: string; balance: number }[];
   currencyCode: string;
 }) {
+  const { resolvedTheme } = useTheme();
+  const isDark = resolvedTheme !== "light";
+  const strokeColor = isDark ? "#FAFAFA" : "#778D7A";
+
   if (!data || data.length === 0) return null;
 
   return (
@@ -50,8 +64,8 @@ export function BalanceSparkline({
         <AreaChart data={data} margin={{ top: 4, right: 0, left: 0, bottom: 0 }}>
           <defs>
             <linearGradient id="sageSpark" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#778D7A" stopOpacity={0.42} />
-              <stop offset="100%" stopColor="#778D7A" stopOpacity={0.0} />
+              <stop offset="0%" stopColor={strokeColor} stopOpacity={isDark ? 0.3 : 0.42} />
+              <stop offset="100%" stopColor={strokeColor} stopOpacity={0.0} />
             </linearGradient>
           </defs>
           <Tooltip
@@ -61,7 +75,7 @@ export function BalanceSparkline({
           <Area
             type="monotone"
             dataKey="balance"
-            stroke="#778D7A"
+            stroke={strokeColor}
             strokeWidth={2.2}
             fill="url(#sageSpark)"
             animationDuration={450}
@@ -83,6 +97,10 @@ export function SpendingDonutChart({
   monthlyIncome: number;
   currencyCode: string;
 }) {
+  const { resolvedTheme } = useTheme();
+  const palette =
+    resolvedTheme !== "light" ? DARK_MONO_CHART_COLORS : LIGHT_CHART_COLORS;
+
   const spentPct =
     monthlyIncome > 0
       ? Math.min(999, Math.round((totalSpent / monthlyIncome) * 100))
@@ -102,7 +120,7 @@ export function SpendingDonutChart({
     name: c.category_name,
     value: Number.parseFloat(c.amount),
     share: c.share_pct,
-    color: CHART_COLORS[idx % CHART_COLORS.length],
+    color: palette[idx % palette.length],
   }));
 
   return (
@@ -215,6 +233,11 @@ export function IncomeVsExpensesChart({
   data: { month: string; income: number; expenses: number }[];
   currencyCode: string;
 }) {
+  const { resolvedTheme } = useTheme();
+  const isDark = resolvedTheme !== "light";
+  const incomeFill = isDark ? "#FAFAFA" : "#778D7A";
+  const expenseFill = isDark ? "#52525B" : "#415A77";
+
   if (!data || data.length === 0) {
     return (
       <div className="flex h-48 items-center justify-center rounded-xl border border-dashed border-border text-xs text-muted-foreground">
@@ -251,14 +274,14 @@ export function IncomeVsExpensesChart({
           <Bar
             dataKey="income"
             name="Income"
-            fill="#778D7A"
+            fill={incomeFill}
             radius={[6, 6, 0, 0]}
             animationDuration={450}
           />
           <Bar
             dataKey="expenses"
             name="Expenses"
-            fill="#415A77"
+            fill={expenseFill}
             radius={[6, 6, 0, 0]}
             animationDuration={450}
           />

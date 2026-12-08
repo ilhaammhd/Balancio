@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { Download } from "lucide-react";
+import { useTheme } from "next-themes";
 import {
   Bar,
   BarChart,
@@ -29,6 +30,8 @@ import { formatCurrency } from "@/lib/utils";
 
 export default function ReportsPage() {
   const { dataVersion } = useFinance();
+  const { resolvedTheme } = useTheme();
+  const isDark = resolvedTheme !== "light";
   const [months, setMonths] = React.useState(6);
   const [reports, setReports] = React.useState<ReportsData | null>(null);
   const [loading, setLoading] = React.useState(true);
@@ -193,17 +196,17 @@ export default function ReportsPage() {
                         <Legend wrapperStyle={{ fontSize: "11px" }} />
                         <Bar
                           dataKey="Income"
-                          fill="#778D7A"
+                          fill={isDark ? "#FAFAFA" : "#778D7A"}
                           radius={[6, 6, 0, 0]}
                         />
                         <Bar
                           dataKey="Expenses"
-                          fill="#415A77"
+                          fill={isDark ? "#52525B" : "#415A77"}
                           radius={[6, 6, 0, 0]}
                         />
                         <Bar
                           dataKey="Savings"
-                          fill="#D4C4A8"
+                          fill={isDark ? "#A1A1AA" : "#D4C4A8"}
                           radius={[6, 6, 0, 0]}
                         />
                       </BarChart>

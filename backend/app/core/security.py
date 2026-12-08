@@ -5,7 +5,7 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import ExpiredSignatureError, JWTError, jwt
 
-from app.core.config import Settings, get_settings
+from app.core.config import Settings, get_settings, parse_api_keys
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -87,7 +87,8 @@ async def get_effective_user(
     - In local development/test without Supabase JWT configured, returns the dedicated
       local single-user identity so the private desktop/local workflow works immediately.
     """
-    if settings.supabase_jwt_secret.strip():
+    jwt_secrets = parse_api_keys(settings.supabase_jwt_secret)
+    if jwt_secrets:
         if credentials is None or not credentials.credentials:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,

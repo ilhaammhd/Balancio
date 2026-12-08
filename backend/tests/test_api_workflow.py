@@ -132,13 +132,89 @@ def test_full_financial_workflow_and_demo_isolation(tmp_path: Path) -> None:
         demo_dash = client.get(f"/api/v1/dashboard?month={month_str}")
         assert demo_dash.status_code == 200
         assert demo_dash.json()["snapshot"]["monthly_income"] == "52000.00"
+        # Real starting_balance (10000.00) & cutoff must never leak into Demo Mode:
+        # 52000 - (380 + 1850 + 1499 + 620 + 890) = 46761.00
+        assert demo_dash.json()["snapshot"]["recorded_balance"] == "46761.00"
 
         demo_off = client.post("/api/v1/demo/toggle", json={"enabled": False})
         assert demo_off.status_code == 200
         real_dash = client.get(f"/api/v1/dashboard?month={month_str}")
         assert real_dash.json()["snapshot"]["recorded_balance"] == "9150.00"
 
-        # 5. Reports & CSV export
+        # 4b. Duplicate category returns 409 Conflict (never 500)
+        dup_cat = client.post("/api/v1/categories", json={"name": "Coffee", "kind": "expense"})
+        assert dup_cat.status_code == 409
+
+        # 4c. External transfer contribution + savings rollback when linked tx is deleted
+        ext_c = client.post(
+            "/api/v1/savings/contributions",
+            json={
+                "goal_id": goal_id,
+                "amount": "1000.00",
+                "contributed_on": today.isoformat(),
+                "allocation_type": "external_transfer",
+            },
+        )
+        assert ext_c.status_code == 201
+        ext_tx_id = ext_c.json()["transaction_id"]
+        assert ext_tx_id is not None
+        sav_after = client.get("/api/v1/savings").json()
+        assert sav_after["goals"][0]["current_amount"] == "3000.00"
+
+        del_ext = client.delete(f"/api/v1/transactions/{ext_tx_id}")
+        assert del_ext.status_code == 204
+        sav_rolled_back = client.get("/api/v1/savings").json()
+        assert sav_rolled_back["goals"][0]["current_amount"] == "2000.00"
+
+        # 4d. AI create_savings_goal tool + confirmation
+        ai_goal = client.post(
+            "/api/v1/ai/chat",
+            json={"message": "Create a savings goal for Vacation Fund of ₹30,000", "active_month": month_str},
+        )
+        assert ai_goal.status_code == 200
+        goal_msg = ai_goal.json()["assistant_message"]
+        assert goal_msg["requires_confirmation"] is True
+        goal_conf = client.post(f"/api/v1/ai/confirm/{goal_msg['id']}", json={"decision": "confirm"})
+        assert goal_conf.status_code == 200
+        assert goal_conf.json()["data_mutated"] is True
+
+        # 5. Smart Spending Limits & Investment Recommendations + 1-click Apply
+        rec_resp = client.get(f"/api/v1/budgets/recommendations?month={month_str}")
+        assert rec_resp.status_code == 200
+        plan = rec_resp.json()
+        assert plan["income_basis"] == "50000.00"
+        assert len(plan["investment_allocations"]) == 3
+        assert len(plan["category_recommendations"]) >= 2
+
+        apply_resp = client.post(
+            "/api/v1/budgets/recommendations/apply",
+            json={"period_month": month_str},
+        )
+        assert apply_resp.status_code == 200
+        assert len(apply_resp.json()) >= 2
+
+        ai_invest = client.post(
+            "/api/v1/ai/chat",
+            json={
+                "message": "Analyse my spending, recommend spending limits, and show how I should spend and invest.",
+                "active_month": month_str,
+            },
+        )
+        assert ai_invest.status_code == 200
+        assert "spend & invest blueprint" in ai_invest.json()["assistant_message"]["content"].lower()
+
+        # 6. Reports & CSV export (including formula injection escaping)
+        client.post(
+            "/api/v1/transactions",
+            json={
+                "type": "expense",
+                "amount": "50.00",
+                "category_name": "Food",
+                "occurred_on": today.isoformat(),
+                "merchant": "=HYPERLINK()",
+                "notes": "+cmd",
+            },
+        )
         rep = client.get("/api/v1/reports?months=3")
         assert rep.status_code == 200
         assert len(rep.json()["monthly_series"]) == 3
@@ -146,6 +222,8 @@ def test_full_financial_workflow_and_demo_isolation(tmp_path: Path) -> None:
         csv_resp = client.get("/api/v1/reports/export.csv")
         assert csv_resp.status_code == 200
         assert "Food & Dining" in csv_resp.text
+        assert "'=HYPERLINK()" in csv_resp.text
+        assert "'+cmd" in csv_resp.text
     finally:
         app.dependency_overrides.clear()
 

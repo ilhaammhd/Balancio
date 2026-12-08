@@ -41,7 +41,7 @@ export function Dialog({
       aria-labelledby="dialog-title"
     >
       <div
-        className="fixed inset-0 bg-black/45 backdrop-blur-md transition-opacity dark:bg-[#07101A]/75"
+        className="fixed inset-0 bg-black/45 backdrop-blur-md transition-opacity dark:bg-black/80"
         onClick={() => onOpenChange(false)}
       />
       <div

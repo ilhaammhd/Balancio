@@ -57,6 +57,7 @@ export function AppShell({ children }: AppShellProps) {
   const router = useRouter();
   const {
     dashboard,
+    error,
     aiOpen,
     setAiOpen,
     askAccountant,
@@ -109,7 +110,7 @@ export function AppShell({ children }: AppShellProps) {
   const userInitial = (profile?.full_name?.trim()?.[0] || "B").toUpperCase();
 
   const sidebarBody = (
-    <div className="flex h-full flex-col justify-between bg-card/85 backdrop-blur-xl dark:bg-[#0D1B2A]/95">
+    <div className="flex h-full flex-col justify-between bg-card/85 backdrop-blur-xl dark:bg-black/95">
       <div>
         {/* Balancio Brand Mark & Wordmark */}
         <div className="flex h-16 items-center gap-3 border-b border-border px-5">
@@ -173,7 +174,7 @@ export function AppShell({ children }: AppShellProps) {
                   : "text-muted-foreground hover:text-foreground",
               )}
             >
-              Budget Limits
+              Budget &amp; Invest
             </Link>
             <Link
               href="/savings"
@@ -185,6 +186,17 @@ export function AppShell({ children }: AppShellProps) {
               )}
             >
               Savings Goals
+            </Link>
+            <Link
+              href="/finances"
+              className={cn(
+                "block rounded-lg px-3 py-1.5 text-xs transition-colors",
+                pathname.startsWith("/finances")
+                  ? "bg-muted text-foreground font-medium"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              Safe-Spend Audit
             </Link>
           </div>
         </div>
@@ -224,10 +236,10 @@ export function AppShell({ children }: AppShellProps) {
       {mobileNavOpen && (
         <div className="fixed inset-0 z-50 lg:hidden">
           <div
-            className="fixed inset-0 bg-black/45 backdrop-blur-md dark:bg-[#07101A]/75"
+            className="fixed inset-0 bg-black/45 backdrop-blur-md dark:bg-black/80"
             onClick={() => setMobileNavOpen(false)}
           />
-          <aside className="fixed inset-y-0 left-0 w-64 border-r border-border bg-card shadow-2xl dark:bg-[#0D1B2A]">
+          <aside className="fixed inset-y-0 left-0 w-64 border-r border-border bg-card shadow-2xl dark:bg-neutral-950">
             <div className="absolute right-3 top-4">
               <Button
                 variant="ghost"
@@ -325,15 +337,17 @@ export function AppShell({ children }: AppShellProps) {
 
             <ThemeToggle />
 
-            <Button
-              variant={aiOpen ? "glass" : "outline"}
-              size="sm"
-              className="h-8 gap-1.5 px-3 text-xs"
-              onClick={() => setAiOpen(!aiOpen)}
-            >
-              <Sparkles className="h-3.5 w-3.5 text-highlight" />
-              <span>AI Accountant</span>
-            </Button>
+            {pathname !== "/ai" && (
+              <Button
+                variant={aiOpen ? "glass" : "outline"}
+                size="sm"
+                className="h-8 gap-1.5 px-3 text-xs"
+                onClick={() => setAiOpen(!aiOpen)}
+              >
+                <Sparkles className="h-3.5 w-3.5 text-highlight" />
+                <span>AI Accountant</span>
+              </Button>
+            )}
 
             <Link
               href="/settings"
@@ -362,14 +376,35 @@ export function AppShell({ children }: AppShellProps) {
         {/* Body: Main Workspace + Docked Right AI Panel */}
         <div className="flex min-h-0 flex-1 overflow-hidden">
           <main className="min-w-0 flex-1 overflow-y-auto p-4 pb-28 sm:p-6 lg:pb-6">
-            <div className="mx-auto max-w-6xl">{children}</div>
+            <div className="mx-auto max-w-6xl space-y-4">
+              {error &&
+                pathname !== "/auth" &&
+                /authentication required|session expired|invalid authentication/i.test(
+                  error,
+                ) && (
+                  <div className="liquid-glass flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4 text-xs">
+                    <div>
+                      <p className="font-semibold text-foreground">
+                        Sign in required
+                      </p>
+                      <p className="text-muted-foreground">
+                        Your cloud ledger requires an active Supabase session.
+                      </p>
+                    </div>
+                    <Link href="/auth">
+                      <Button size="sm">Sign In</Button>
+                    </Link>
+                  </div>
+                )}
+              {children}
+            </div>
           </main>
 
-          {/* Zone 3: Integrated AI Accountant Panel (Single instance: docked xl+, slide-over <xl) */}
-          {aiOpen && (
+          {/* Zone 3: Integrated AI Accountant Panel (Single instance: docked xl+, slide-over <xl, hidden on /ai) */}
+          {aiOpen && pathname !== "/ai" && (
             <>
               <div
-                className="fixed inset-0 z-40 bg-black/45 backdrop-blur-md dark:bg-[#07101A]/75 xl:hidden"
+                className="fixed inset-0 z-40 bg-black/45 backdrop-blur-md dark:bg-black/80 xl:hidden"
                 onClick={() => setAiOpen(false)}
                 aria-hidden="true"
               />

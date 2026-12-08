@@ -109,6 +109,15 @@ async def get_reports(
     )
 
 
+def _safe_csv_cell(val: str | None) -> str:
+    """Prevent spreadsheet formula injection when opening exported CSVs in Excel/Sheets."""
+    if not val:
+        return ""
+    if val[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return f"'{val}"
+    return val
+
+
 @router.get("/export.csv")
 async def export_transactions_csv(
     user: AuthenticatedUser = Depends(get_effective_user),
@@ -129,9 +138,9 @@ async def export_transactions_csv(
                 tx.type,
                 str(tx.amount),
                 tx.currency_code,
-                tx.category_name,
-                tx.merchant or "",
-                tx.notes or "",
+                _safe_csv_cell(tx.category_name),
+                _safe_csv_cell(tx.merchant),
+                _safe_csv_cell(tx.notes),
                 tx.source,
                 "true" if tx.is_demo else "false",
             ]

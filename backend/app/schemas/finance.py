@@ -370,8 +370,60 @@ class AIConversationOut(BaseModel):
     updated_at: datetime
 
 
+class RecommendedCategoryLimit(BaseModel):
+    category_name: str
+    tier: Literal["essential", "discretionary"]
+    current_month_spent: Decimal
+    historical_monthly_avg: Decimal
+    existing_limit: Optional[Decimal] = None
+    recommended_limit: Decimal
+    recommended_share_pct: Decimal
+    action: Literal["trim", "maintain", "set_cap"]
+    rationale: str
+
+
+class InvestmentBucketRecommendation(BaseModel):
+    bucket_name: str
+    vehicle_examples: str
+    allocation_pct: Decimal
+    monthly_amount: Decimal
+    purpose: str
+
+
+class SmartFinancialPlanResponse(BaseModel):
+    period_month: str
+    currency_code: str
+    currency_symbol: str
+    income_basis: Decimal
+    income_source: str
+    fixed_commitments_monthly: Decimal
+    needs_recommended: Decimal
+    needs_pct: Decimal
+    wants_recommended: Decimal
+    wants_pct: Decimal
+    invest_recommended: Decimal
+    invest_pct: Decimal
+    recommended_daily_discretionary: Decimal
+    emergency_fund_target: Decimal
+    emergency_fund_current: Decimal
+    emergency_coverage_months: Decimal
+    headline: str
+    coaching_notes: list[str]
+    category_recommendations: list[RecommendedCategoryLimit]
+    investment_allocations: list[InvestmentBucketRecommendation]
+
+
+class ApplyBudgetRecommendationsRequest(BaseModel):
+    period_month: str = Field(pattern=r"^\d{4}-\d{2}$")
+    categories: Optional[list[str]] = None
+
+
 class PendingActionPayload(BaseModel):
-    action_type: Literal["add_transaction", "create_savings_goal"]
+    action_type: Literal[
+        "add_transaction",
+        "create_savings_goal",
+        "apply_recommended_budgets",
+    ]
     summary: str
     data: dict
 

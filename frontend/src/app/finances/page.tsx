@@ -137,7 +137,7 @@ export default function MyFinancesPage() {
               className="gap-1.5"
               onClick={() => setIncomeModal(true)}
             >
-              <Wallet className="h-3.5 w-3.5 text-emerald-500" />
+              <Wallet className="h-3.5 w-3.5 text-primary" />
               Record Salary / Income
             </Button>
             <Button
@@ -187,7 +187,7 @@ export default function MyFinancesPage() {
                   <p className="text-[11px] text-muted-foreground">
                     2. Reserved Commitments
                   </p>
-                  <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-amber-500">
+                  <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-highlight">
                     - {formatCurrency(snap.reserved_commitments, currency)}
                   </p>
                 </div>
@@ -195,7 +195,7 @@ export default function MyFinancesPage() {
                   <p className="text-[11px] text-muted-foreground">
                     3. Protected Savings Reserves
                   </p>
-                  <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-emerald-500">
+                  <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-primary">
                     - {formatCurrency(snap.protected_savings_reserved, currency)}
                   </p>
                 </div>
@@ -236,7 +236,7 @@ export default function MyFinancesPage() {
                       className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
                     >
                       <div className="flex min-w-0 items-center gap-2.5">
-                        <Receipt className="h-4 w-4 shrink-0 text-amber-500" />
+                        <Receipt className="h-4 w-4 shrink-0 text-highlight" />
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
                             <p className="truncate text-xs font-semibold">
@@ -264,7 +264,7 @@ export default function MyFinancesPage() {
                             disabled={busyId === c.id}
                             onClick={() => void handlePay(c.id)}
                           >
-                            <Check className="h-3 w-3 text-emerald-500" />
+                            <Check className="h-3 w-3 text-primary" />
                             Pay
                           </Button>
                         )}
@@ -314,7 +314,7 @@ export default function MyFinancesPage() {
                           {inc.received_date}
                         </p>
                       </div>
-                      <span className="font-mono text-xs font-semibold tabular-nums text-emerald-500">
+                      <span className="font-mono text-xs font-semibold tabular-nums text-primary">
                         + {formatCurrency(inc.amount, currency)}
                       </span>
                     </div>

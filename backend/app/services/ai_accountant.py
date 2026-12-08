@@ -17,14 +17,17 @@ from app.schemas.finance import (
     AIChatResponse,
     AIMessageOut,
     AIStatusResponse,
+    BudgetCreate,
     FinancialSnapshot,
     ProfileOut,
     SavingsGoalCreate,
+    SmartFinancialPlanResponse,
     TransactionCreate,
 )
 from app.services.financial_engine import (
     calculate_financial_snapshot,
     evaluate_affordability,
+    generate_spending_and_investment_plan,
     q2,
 )
 
@@ -75,10 +78,12 @@ def _effective_profile(profile: ProfileOut) -> ProfileOut:
             "full_name": profile.full_name or "Amit",
             "currency_code": "INR",
             "currency_symbol": "₹",
-            "monthly_income_expected": profile.monthly_income_expected or Decimal("52000.00"),
-            "salary_day": profile.salary_day or 1,
-            "next_payday": profile.next_payday or date(ny, nm, 1),
-            "monthly_savings_target": profile.monthly_savings_target or Decimal("10000.00"),
+            "starting_balance": Decimal("0.00"),
+            "starting_balance_as_of": None,
+            "monthly_income_expected": Decimal("52000.00"),
+            "salary_day": 1,
+            "next_payday": date(ny, nm, 1),
+            "monthly_savings_target": Decimal("10000.00"),
         }
     )
 
@@ -408,6 +413,16 @@ def _execute_read_tool(
             "days_until_payday": snap.days_until_payday,
         }
 
+    if tool_name == "recommend_spending_limits_and_investments":
+        plan = generate_spending_and_investment_plan(
+            profile=profile,
+            snapshot=snap,
+            transactions=repo.list_transactions(user_id, is_demo=is_demo),
+            commitments=repo.list_commitments(user_id, is_demo=is_demo),
+            budgets=repo.list_budgets(user_id, is_demo=is_demo),
+        )
+        return json.loads(plan.model_dump_json())
+
     raise ValueError(f"Unknown read tool: {tool_name}")
 
 
@@ -463,6 +478,46 @@ def _run_deterministic_fallback(
     lower = text.lower()
     profile, snap = _compute_snapshot(repo, user_id, active_month)
     sym = snap.currency_symbol
+
+    # 0. Create savings goal intent ("Create a savings goal for Emergency Fund of ₹50,000")
+    if any(
+        k in lower
+        for k in (
+            "create savings goal",
+            "create a savings goal",
+            "new savings goal",
+            "add savings goal",
+            "set savings goal",
+        )
+    ):
+        amount = _extract_amount(text)
+        if amount is None:
+            return (
+                "Tell me the goal name and target amount (e.g., 'Create a savings goal for Emergency Fund of ₹50,000') and I will prepare it for confirmation.",
+                None,
+                None,
+                False,
+                None,
+            )
+        name_match = re.search(r"for\s+([A-Za-z0-9 &_-]{2,60}?)(?:\s+of|\s+target|\s+₹|\s+\d|$)", text, flags=re.IGNORECASE)
+        goal_name = name_match.group(1).strip().title() if name_match else "Emergency Fund"
+        validated_goal = CreateSavingsGoalToolArgs(name=goal_name, target_amount=amount)
+        pending_goal = {
+            "action_type": "create_savings_goal",
+            "summary": f"Create protected savings goal '{validated_goal.name}' with target {sym}{validated_goal.target_amount:,.2f}",
+            "data": {
+                "name": validated_goal.name,
+                "target_amount": str(validated_goal.target_amount),
+                "target_date": None,
+            },
+        }
+        reply = (
+            f"Please confirm creating this savings goal:\n"
+            f"- **Goal**: {validated_goal.name}\n"
+            f"- **Target**: {sym}{validated_goal.target_amount:,.2f}\n\n"
+            f"Click **Confirm & Record** below to save it to your Savings Planner."
+        )
+        return reply, "create_savings_goal", {"pending": True}, True, pending_goal
 
     # 1. Record / add transaction intent
     if any(k in lower for k in ("record", "add expense", "spent", "log expense", "add income", "received")):
@@ -540,6 +595,109 @@ def _run_deterministic_fallback(
             )
         res = _execute_read_tool("check_affordability", {"amount": str(amt)}, repo, user_id, active_month)
         return res["verdict"], "check_affordability", res, False, None
+
+    # 2b. Smart Spending Limits & Investment Blueprint ("Recommend spending limits & how to spend and invest")
+    if any(
+        kw in lower
+        for kw in (
+            "invest",
+            "sip",
+            "mutual fund",
+            "index fund",
+            "recommend",
+            "spending limit",
+            "category limit",
+            "50/30/20",
+            "how should i spend",
+            "how to spend",
+            "wealth",
+            "portfolio",
+        )
+    ):
+        is_demo = profile.demo_mode_enabled
+        plan = generate_spending_and_investment_plan(
+            profile=profile,
+            snapshot=snap,
+            transactions=repo.list_transactions(user_id, is_demo=is_demo),
+            commitments=repo.list_commitments(user_id, is_demo=is_demo),
+            budgets=repo.list_budgets(user_id, is_demo=is_demo),
+        )
+        res = json.loads(plan.model_dump_json())
+
+        if plan.income_basis <= Decimal("0.00") and not plan.category_recommendations:
+            reply = (
+                f"**{plan.headline}**\n\n"
+                f"Once you record your monthly salary (or click **Try Demo INR Data**), I will automatically:\n"
+                f"1. Size your **Essentials / Wants / Investment** split\n"
+                f"2. Recommend exact **monthly category spending limits**\n"
+                f"3. Build your **3-bucket monthly investment plan** (Emergency Liquid Reserve, Index Equity SIP, and Debt/Short-Term Stability)."
+            )
+            return reply, "recommend_spending_limits_and_investments", res, False, None
+
+        cat_lines = [
+            f"- **{c.category_name}** ({c.tier}): Cap at **{sym}{c.recommended_limit:,.2f}/mo** "
+            f"(spent {sym}{c.current_month_spent:,.2f})"
+            + (" — *Trim*" if c.action == "trim" else "")
+            for c in plan.category_recommendations[:6]
+        ]
+        inv_lines = [
+            f"- **{b.bucket_name}** ({b.allocation_pct}%): **{sym}{b.monthly_amount:,.2f}/mo** via *{b.vehicle_examples}*"
+            for b in plan.investment_allocations
+        ]
+        note_lines = [f"- {n}" for n in plan.coaching_notes]
+
+        sections = [
+            f"### Spend & Invest Blueprint ({plan.period_month})",
+            plan.headline,
+        ]
+        if cat_lines:
+            sections.append("**Recommended Category Spending Limits:**\n" + "\n".join(cat_lines))
+        if plan.invest_recommended > Decimal("0.00"):
+            sections.append("**How to Invest Your Surplus:**\n" + "\n".join(inv_lines))
+        if note_lines:
+            sections.append("**Key Takeaways:**\n" + "\n".join(note_lines))
+
+        wants_apply = any(w in lower for w in ("apply", "set limit", "set budget", "save limit"))
+        should_offer_apply = bool(plan.category_recommendations) and (
+            wants_apply or len(snap.budget_statuses) == 0
+        )
+
+        if should_offer_apply:
+            budgets_payload = [
+                {
+                    "category_name": c.category_name,
+                    "recommended_limit": str(c.recommended_limit),
+                    "tier": c.tier,
+                    "rationale": c.rationale,
+                }
+                for c in plan.category_recommendations
+            ]
+            pending = {
+                "action_type": "apply_recommended_budgets",
+                "summary": f"Apply {len(budgets_payload)} recommended monthly spending limits for {plan.period_month}",
+                "data": {
+                    "period_month": plan.period_month,
+                    "budgets": budgets_payload,
+                },
+            }
+            sections.append(
+                "Click **Confirm & Record** below to apply all recommended monthly spending limits to your Budget Manager."
+            )
+            return (
+                "\n\n".join(sections),
+                "apply_recommended_budgets",
+                {"pending": True, "count": len(budgets_payload)},
+                True,
+                pending,
+            )
+
+        return (
+            "\n\n".join(sections),
+            "recommend_spending_limits_and_investments",
+            res,
+            False,
+            None,
+        )
 
     # 3. Today's spending ("How much did I spend today?")
     if ("spend today" in lower or "spent today" in lower or "today's spending" in lower) and "can i spend today" not in lower:
@@ -774,6 +932,22 @@ OPENAI_TOOL_DEFINITIONS = [
     {
         "type": "function",
         "function": {
+            "name": "recommend_spending_limits_and_investments",
+            "description": "Analyze historical category spending, income, fixed bills, and emergency buffer to recommend exact monthly category spending limits and a 3-bucket investment plan (Emergency Liquid Reserve, Equity Index SIP, and Debt/Stability).",
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "apply_recommended_budgets",
+            "description": "Queue the recommended monthly category spending limits for user confirmation so they are saved into Budget Manager.",
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "add_transaction",
             "description": "Prepare a validated income or expense transaction for user confirmation.",
             "parameters": {
@@ -787,6 +961,22 @@ OPENAI_TOOL_DEFINITIONS = [
                     "notes": {"type": "string"},
                 },
                 "required": ["type", "amount", "category_name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "create_savings_goal",
+            "description": "Prepare a protected savings goal for user confirmation.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "target_amount": {"type": "number", "description": "Target savings amount > 0"},
+                    "target_date": {"type": "string", "description": "Optional YYYY-MM-DD target date"},
+                },
+                "required": ["name", "target_amount"],
             },
         },
     },
@@ -909,8 +1099,10 @@ async def _run_openai_compatible_chat(
 
     system_prompt = (
         "You are Personal AI Accountant, a disciplined, clear, non-judgmental personal financial advisor. "
-        "NEVER calculate or invent balances, totals, or dates yourself—always invoke the provided backend tools "
-        "and cite only exact values returned by tools. You recommend and explain; you never transfer money or execute banking actions. "
+        "NEVER calculate or invent balances, totals, limits, or investment figures yourself—always invoke the provided backend tools "
+        "and cite only exact values returned by tools. When asked how to spend, budget, or invest, invoke "
+        "recommend_spending_limits_and_investments (and apply_recommended_budgets if the user wants to set/apply those limits). "
+        "You recommend and explain; you never transfer money or execute banking actions. "
         "If the user wants to record a transaction and details are clear, call add_transaction (which queues it for user confirmation); "
         "if amount, type, or category is missing, ask a brief clarifying question."
     )
@@ -973,6 +1165,55 @@ async def _run_openai_compatible_chat(
                         tool_out = {"status": "awaiting_user_confirmation", **pending_action}
                     except ValidationError as exc:
                         tool_out = {"error": f"Invalid transaction arguments: {exc}"}
+                elif fn_name == "apply_recommended_budgets":
+                    plan_dict = _execute_read_tool(
+                        "recommend_spending_limits_and_investments",
+                        {},
+                        repo,
+                        user_id,
+                        active_month,
+                    )
+                    recs = plan_dict.get("category_recommendations") or []
+                    if not recs:
+                        tool_out = {"error": "No category spending limits available yet—record income or expenses first."}
+                    else:
+                        requires_confirmation = True
+                        budgets_payload = [
+                            {
+                                "category_name": r["category_name"],
+                                "recommended_limit": str(r["recommended_limit"]),
+                                "tier": r["tier"],
+                                "rationale": r["rationale"],
+                            }
+                            for r in recs
+                        ]
+                        pending_action = {
+                            "action_type": "apply_recommended_budgets",
+                            "summary": f"Apply {len(budgets_payload)} recommended monthly spending limits for {plan_dict['period_month']}",
+                            "data": {
+                                "period_month": plan_dict["period_month"],
+                                "budgets": budgets_payload,
+                            },
+                        }
+                        tool_out = {"status": "awaiting_user_confirmation", **pending_action}
+                elif fn_name == "create_savings_goal":
+                    try:
+                        parsed_goal = CreateSavingsGoalToolArgs(**raw_args)
+                        profile = _effective_profile(repo.get_or_create_profile(user_id))
+                        sym = profile.currency_symbol
+                        requires_confirmation = True
+                        pending_action = {
+                            "action_type": "create_savings_goal",
+                            "summary": f"Create savings goal '{parsed_goal.name}' with target {sym}{parsed_goal.target_amount:,.2f}",
+                            "data": {
+                                "name": parsed_goal.name,
+                                "target_amount": str(parsed_goal.target_amount),
+                                "target_date": parsed_goal.target_date.isoformat() if parsed_goal.target_date else None,
+                            },
+                        }
+                        tool_out = {"status": "awaiting_user_confirmation", **pending_action}
+                    except ValidationError as exc:
+                        tool_out = {"error": f"Invalid savings goal arguments: {exc}"}
                 else:
                     tool_out = _execute_read_tool(fn_name, raw_args, repo, user_id, active_month)
 
@@ -1124,6 +1365,33 @@ def confirm_pending_ai_action(
             msg.conversation_id,
             role="assistant",
             content=f"Created savings goal **{goal.name}** with target **{goal.target_amount:,.2f}**.",
+        )
+        return updated, True
+
+    if msg.pending_action and msg.pending_action.action_type == "apply_recommended_budgets":
+        d = msg.pending_action.data
+        period_month = d["period_month"]
+        items = d.get("budgets") or []
+        for item in items:
+            repo.create_budget(
+                user_id,
+                BudgetCreate(
+                    category_name=item["category_name"],
+                    period_month=period_month,
+                    limit_amount=Decimal(str(item["recommended_limit"])),
+                    notes=f"AI recommended ({item.get('tier', 'cap')}): {item.get('rationale', '')}"[:300],
+                ),
+                is_demo=is_demo,
+            )
+        updated = repo.update_ai_message_confirmation(user_id, message_id, "confirmed")
+        assert updated is not None
+        repo.add_ai_message(
+            user_id,
+            msg.conversation_id,
+            role="assistant",
+            content=f"Applied **{len(items)}** recommended monthly category spending limits for **{period_month}**.",
+            tool_name="apply_recommended_budgets",
+            tool_result={"applied_count": len(items), "period_month": period_month},
         )
         return updated, True
 

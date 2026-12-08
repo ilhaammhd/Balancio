@@ -567,19 +567,26 @@ class LocalSQLiteRepository(FinanceRepository):
 
     def create_category(self, user_id: str, data: CategoryCreate) -> CategoryOut:
         self.get_or_create_profile(user_id)
+        cleaned_name = data.name.strip()
         cat_id = str(uuid.uuid4())
         now = _now_iso()
         with self._connect() as conn:
+            dup = conn.execute(
+                "SELECT 1 FROM categories WHERE user_id = ? AND lower(trim(name)) = lower(?) AND kind = ? AND is_archived = 0",
+                (user_id, cleaned_name, data.kind),
+            ).fetchone()
+            if dup is not None:
+                raise ValueError(f"Category '{cleaned_name}' ({data.kind}) already exists.")
             conn.execute(
                 """
                 INSERT INTO categories (id, user_id, name, kind, color, icon, is_default, created_at)
                 VALUES (?, ?, ?, ?, ?, 'tag', 0, ?)
                 """,
-                (cat_id, user_id, data.name.strip(), data.kind, data.color, now),
+                (cat_id, user_id, cleaned_name, data.kind, data.color, now),
             )
         return CategoryOut(
             id=cat_id,
-            name=data.name.strip(),
+            name=cleaned_name,
             kind=data.kind,
             color=data.color,
             icon="tag",
@@ -712,11 +719,38 @@ class LocalSQLiteRepository(FinanceRepository):
 
     def delete_transaction(self, user_id: str, tx_id: str, *, is_demo: bool) -> bool:
         with self._connect() as conn:
+            linked_contribs = conn.execute(
+                "SELECT id, goal_id, amount FROM savings_contributions WHERE transaction_id = ? AND user_id = ? AND is_demo = ?",
+                (tx_id, user_id, int(is_demo)),
+            ).fetchall()
             cur = conn.execute(
                 "DELETE FROM transactions WHERE id = ? AND user_id = ? AND is_demo = ?",
                 (tx_id, user_id, int(is_demo)),
             )
-            return cur.rowcount > 0
+            if cur.rowcount <= 0:
+                return False
+            for sc in linked_contribs:
+                goal_row = conn.execute(
+                    "SELECT current_amount, target_amount, status FROM savings_goals WHERE id = ? AND user_id = ?",
+                    (sc["goal_id"], user_id),
+                ).fetchone()
+                if goal_row:
+                    rolled_back = max(
+                        Decimal("0.00"),
+                        q2(Decimal(goal_row["current_amount"]) - Decimal(sc["amount"])),
+                    )
+                    target_amt = Decimal(goal_row["target_amount"])
+                    new_status = (
+                        "active"
+                        if goal_row["status"] == "completed" and rolled_back < target_amt
+                        else goal_row["status"]
+                    )
+                    conn.execute(
+                        "UPDATE savings_goals SET current_amount = ?, status = ? WHERE id = ?",
+                        (str(rolled_back), new_status, sc["goal_id"]),
+                    )
+                conn.execute("DELETE FROM savings_contributions WHERE id = ?", (sc["id"],))
+            return True
 
     def list_income_records(self, user_id: str, *, is_demo: bool) -> list[IncomeRecordOut]:
         with self._connect() as conn:
@@ -746,25 +780,34 @@ class LocalSQLiteRepository(FinanceRepository):
     ) -> IncomeRecordOut:
         profile = self.get_or_create_profile(user_id)
         tx_id: Optional[str] = None
-        if data.record_transaction:
-            tx = self.create_transaction(
-                user_id,
-                TransactionCreate(
-                    type="income",
-                    amount=data.amount,
-                    category_name="Salary" if data.is_recurring_salary else "Other Income",
-                    occurred_on=data.received_date,
-                    merchant=data.source_name,
-                    notes=data.notes,
-                    source="salary" if data.is_recurring_salary else "manual",
-                ),
-                is_demo=is_demo,
-            )
-            tx_id = tx.id
-
         rec_id = str(uuid.uuid4())
         now = _now_iso()
+        amt_str = str(q2(data.amount))
         with self._connect() as conn:
+            if data.record_transaction:
+                tx_id = str(uuid.uuid4())
+                conn.execute(
+                    """
+                    INSERT INTO transactions (
+                        id, user_id, type, amount, currency_code, category_id, category_name,
+                        occurred_on, merchant, notes, source, is_demo, created_at, updated_at
+                    ) VALUES (?, ?, 'income', ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        tx_id,
+                        user_id,
+                        amt_str,
+                        profile.currency_code,
+                        "Salary" if data.is_recurring_salary else "Other Income",
+                        data.received_date.isoformat(),
+                        data.source_name.strip(),
+                        data.notes.strip() if data.notes else None,
+                        "salary" if data.is_recurring_salary else "manual",
+                        int(is_demo),
+                        now,
+                        now,
+                    ),
+                )
             conn.execute(
                 """
                 INSERT INTO income_records (
@@ -777,7 +820,7 @@ class LocalSQLiteRepository(FinanceRepository):
                     user_id,
                     data.source_name.strip(),
                     str(q2(data.expected_amount)) if data.expected_amount is not None else None,
-                    str(q2(data.amount)),
+                    amt_str,
                     profile.currency_code,
                     data.received_date.isoformat(),
                     int(data.is_recurring_salary),
@@ -1010,41 +1053,50 @@ class LocalSQLiteRepository(FinanceRepository):
     def pay_commitment(
         self, user_id: str, commitment_id: str, req: CommitmentPayRequest, *, is_demo: bool
     ) -> Optional[CommitmentOut]:
+        profile = self.get_or_create_profile(user_id)
+        now = _now_iso()
         with self._connect() as conn:
             existing = conn.execute(
                 "SELECT * FROM commitments WHERE id = ? AND user_id = ? AND is_demo = ?",
                 (commitment_id, user_id, int(is_demo)),
             ).fetchone()
-        if not existing:
-            return None
+            if not existing:
+                return None
 
-        c = self._row_to_commitment(existing)
-        paid_on = req.paid_on or date.today()
-        tx_id: Optional[str] = None
-        if req.record_expense_transaction:
-            tx = self.create_transaction(
-                user_id,
-                TransactionCreate(
-                    type="expense",
-                    amount=c.amount,
-                    category_name=c.category_name,
-                    occurred_on=paid_on,
-                    merchant=c.title,
-                    notes=f"Commitment paid: {c.title}",
-                    source="commitment",
-                ),
-                is_demo=is_demo,
-            )
-            tx_id = tx.id
+            c = self._row_to_commitment(existing)
+            paid_on = req.paid_on or date.today()
+            tx_id: Optional[str] = None
+            if req.record_expense_transaction:
+                tx_id = str(uuid.uuid4())
+                conn.execute(
+                    """
+                    INSERT INTO transactions (
+                        id, user_id, type, amount, currency_code, category_id, category_name,
+                        occurred_on, merchant, notes, source, is_demo, created_at, updated_at
+                    ) VALUES (?, ?, 'expense', ?, ?, NULL, ?, ?, ?, ?, 'commitment', ?, ?, ?)
+                    """,
+                    (
+                        tx_id,
+                        user_id,
+                        str(q2(c.amount)),
+                        profile.currency_code,
+                        c.category_name,
+                        paid_on.isoformat(),
+                        c.title,
+                        f"Commitment paid: {c.title}",
+                        int(is_demo),
+                        now,
+                        now,
+                    ),
+                )
 
-        if c.frequency == "one_time":
-            new_status = "paid"
-            new_due = c.next_due_date
-        else:
-            new_status = "upcoming"
-            new_due = advance_commitment_due_date(c.next_due_date, c.due_day, c.frequency)
+            if c.frequency == "one_time":
+                new_status = "paid"
+                new_due = c.next_due_date
+            else:
+                new_status = "upcoming"
+                new_due = advance_commitment_due_date(c.next_due_date, c.due_day, c.frequency)
 
-        with self._connect() as conn:
             conn.execute(
                 """
                 UPDATE commitments
@@ -1206,39 +1258,46 @@ class LocalSQLiteRepository(FinanceRepository):
     def create_savings_contribution(
         self, user_id: str, data: SavingsContributionCreate, *, is_demo: bool
     ) -> Optional[SavingsContributionOut]:
+        profile = self.get_or_create_profile(user_id)
+        cid = str(uuid.uuid4())
+        now = _now_iso()
+        amt = q2(data.amount)
         with self._connect() as conn:
             goal_row = conn.execute(
                 "SELECT * FROM savings_goals WHERE id = ? AND user_id = ? AND is_demo = ?",
                 (data.goal_id, user_id, int(is_demo)),
             ).fetchone()
-        if not goal_row:
-            return None
+            if not goal_row:
+                return None
 
-        tx_id: Optional[str] = None
-        if data.allocation_type == "external_transfer":
-            tx = self.create_transaction(
-                user_id,
-                TransactionCreate(
-                    type="expense",
-                    amount=data.amount,
-                    category_name="Savings Transfer",
-                    occurred_on=data.contributed_on,
-                    merchant=goal_row["name"],
-                    notes=data.notes or f"External savings transfer to {goal_row['name']}",
-                    source="savings_transfer",
-                ),
-                is_demo=is_demo,
-            )
-            tx_id = tx.id
+            tx_id: Optional[str] = None
+            if data.allocation_type == "external_transfer":
+                tx_id = str(uuid.uuid4())
+                conn.execute(
+                    """
+                    INSERT INTO transactions (
+                        id, user_id, type, amount, currency_code, category_id, category_name,
+                        occurred_on, merchant, notes, source, is_demo, created_at, updated_at
+                    ) VALUES (?, ?, 'expense', ?, ?, NULL, 'Savings Transfer', ?, ?, ?, 'savings_transfer', ?, ?, ?)
+                    """,
+                    (
+                        tx_id,
+                        user_id,
+                        str(amt),
+                        profile.currency_code,
+                        data.contributed_on.isoformat(),
+                        goal_row["name"],
+                        data.notes or f"External savings transfer to {goal_row['name']}",
+                        int(is_demo),
+                        now,
+                        now,
+                    ),
+                )
 
-        cid = str(uuid.uuid4())
-        now = _now_iso()
-        amt = q2(data.amount)
-        new_current = q2(Decimal(goal_row["current_amount"]) + amt)
-        target_amt = Decimal(goal_row["target_amount"])
-        new_status = "completed" if new_current >= target_amt else goal_row["status"]
+            new_current = q2(Decimal(goal_row["current_amount"]) + amt)
+            target_amt = Decimal(goal_row["target_amount"])
+            new_status = "completed" if new_current >= target_amt else goal_row["status"]
 
-        with self._connect() as conn:
             conn.execute(
                 """
                 INSERT INTO savings_contributions (

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
 from app.core.security import AuthenticatedUser, get_effective_user
@@ -77,5 +77,11 @@ async def create_category(
     user: AuthenticatedUser = Depends(get_effective_user),
     repo: FinanceRepository = Depends(get_repository),
 ) -> CategoryOut:
-    return repo.create_category(user.user_id, data)
+    try:
+        return repo.create_category(user.user_id, data)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
 

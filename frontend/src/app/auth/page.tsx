@@ -2,7 +2,8 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { Lock, ShieldCheck } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Lock, LogOut, ShieldCheck } from "lucide-react";
 import { useFinance } from "@/components/finance/finance-provider";
 import { AppShell } from "@/components/layout/app-shell";
 import { Badge } from "@/components/ui/badge";
@@ -21,15 +22,39 @@ import {
 } from "@/lib/supabase/client";
 
 export default function AuthPage() {
+  const router = useRouter();
   const { setOnboardingOpen, notifyDataMutated } = useFinance();
   const supabaseReady = isSupabasePublicConfigured();
 
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
+  const [signedInEmail, setSignedInEmail] = React.useState<string | null>(null);
   const [mode, setMode] = React.useState<"signin" | "signup">("signin");
   const [message, setMessage] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
+
+  React.useEffect(() => {
+    const client = createBrowserSupabaseClient();
+    if (!client) return;
+    void client.auth.getUser().then(({ data }) => {
+      setSignedInEmail(data.user?.email ?? null);
+    });
+  }, []);
+
+  async function handleSignOut() {
+    const client = createBrowserSupabaseClient();
+    if (!client) return;
+    setBusy(true);
+    try {
+      await client.auth.signOut();
+      setSignedInEmail(null);
+      setMessage("Signed out.");
+      notifyDataMutated();
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function handleAuthSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -41,13 +66,15 @@ export default function AuthPage() {
 
     try {
       if (mode === "signin") {
-        const { error: err } = await client.auth.signInWithPassword({
+        const { data, error: err } = await client.auth.signInWithPassword({
           email,
           password,
         });
         if (err) throw err;
+        setSignedInEmail(data.user?.email ?? email);
         setMessage("Signed in successfully.");
         notifyDataMutated();
+        router.push("/");
       } else {
         const { error: err } = await client.auth.signUp({ email, password });
         if (err) throw err;
@@ -82,7 +109,26 @@ export default function AuthPage() {
           </CardHeader>
 
           <CardContent className="space-y-4">
-            {supabaseReady ? (
+            {supabaseReady && signedInEmail ? (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-background/50 p-4 text-xs">
+                <div>
+                  <p className="font-medium text-foreground">Signed in as</p>
+                  <p className="mt-0.5 font-mono text-muted-foreground">
+                    {signedInEmail}
+                  </p>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => void handleSignOut()}
+                  className="gap-1.5"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  Sign Out
+                </Button>
+              </div>
+            ) : supabaseReady ? (
               <form onSubmit={(e) => void handleAuthSubmit(e)} className="space-y-3">
                 <Input
                   type="email"
@@ -99,7 +145,7 @@ export default function AuthPage() {
                   placeholder="Password"
                 />
                 {error && <p className="text-xs text-destructive">{error}</p>}
-                {message && <p className="text-xs text-emerald-500">{message}</p>}
+                {message && <p className="text-xs text-primary">{message}</p>}
                 <div className="flex items-center justify-between pt-1">
                   <button
                     type="button"
@@ -124,7 +170,7 @@ export default function AuthPage() {
             ) : (
               <div className="rounded-lg border border-border bg-background/50 p-3.5 text-xs leading-relaxed text-muted-foreground">
                 <p className="flex items-center gap-2 font-medium text-foreground">
-                  <ShieldCheck className="h-4 w-4 text-emerald-500" />
+                  <ShieldCheck className="h-4 w-4 text-primary" />
                   Private Local Profile Ready
                 </p>
                 <p className="mt-1">

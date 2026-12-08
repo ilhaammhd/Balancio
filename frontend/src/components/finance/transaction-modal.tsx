@@ -263,7 +263,7 @@ export function TransactionModal({
               <button
                 type="button"
                 onClick={() => setAddingCustomCat((v) => !v)}
-                className="flex items-center gap-0.5 text-[11px] font-medium text-emerald-500 hover:underline"
+                className="flex items-center gap-0.5 text-[11px] font-medium text-primary hover:underline"
               >
                 <Plus className="h-3 w-3" /> Custom
               </button>

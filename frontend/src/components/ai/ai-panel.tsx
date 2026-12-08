@@ -10,8 +10,12 @@ import type { AIMessage, AIStatus } from "@/lib/types";
 import { cn, formatCurrency } from "@/lib/utils";
 
 const QUICK_PROMPTS = [
+  {
+    label: "Spend & Invest Plan",
+    prompt:
+      "Analyse my spending, recommend monthly spending limits, and show how I should spend and invest.",
+  },
   { label: "Spent Today", prompt: "How much did I spend today?" },
-  { label: "Average Spend", prompt: "What is my average monthly spending?" },
   { label: "Where Most?", prompt: "Where am I spending most?" },
   { label: "Afford ₹2,000?", prompt: "Can I afford a purchase of ₹2,000?" },
 ];
@@ -122,7 +126,7 @@ export function AIPanel({ onClose }: { onClose?: () => void }) {
         );
       }
       if (res.data_mutated) {
-        showToast("Transaction confirmed — balance updated.");
+        showToast("Confirmed — ledger and limits updated.");
         notifyDataMutated();
       }
     } catch (err) {

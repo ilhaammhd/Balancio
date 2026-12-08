@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useSearchParams } from "next/navigation";
 import { Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { useFinance } from "@/components/finance/finance-provider";
 import { TransactionModal } from "@/components/finance/transaction-modal";
@@ -14,7 +15,10 @@ import { api } from "@/lib/api";
 import type { Category, Transaction } from "@/lib/types";
 import { formatCurrency } from "@/lib/utils";
 
-export default function TransactionsPage() {
+function TransactionsContent() {
+  const searchParams = useSearchParams();
+  const urlSearch = searchParams.get("search") || "";
+
   const {
     dashboard,
     dataVersion,
@@ -27,7 +31,11 @@ export default function TransactionsPage() {
   const [categories, setCategories] = React.useState<Category[]>([]);
   const [loading, setLoading] = React.useState(true);
 
-  const [search, setSearch] = React.useState("");
+  const [search, setSearch] = React.useState(urlSearch);
+
+  React.useEffect(() => {
+    setSearch(urlSearch);
+  }, [urlSearch]);
   const [typeFilter, setTypeFilter] = React.useState("all");
   const [categoryFilter, setCategoryFilter] = React.useState("all");
   const [monthFilter, setMonthFilter] = React.useState(activeMonth);
@@ -356,5 +364,21 @@ export default function TransactionsPage() {
         </div>
       </Dialog>
     </AppShell>
+  );
+}
+
+export default function TransactionsPage() {
+  return (
+    <React.Suspense
+      fallback={
+        <AppShell>
+          <p className="py-6 text-xs text-muted-foreground">
+            Loading transactions...
+          </p>
+        </AppShell>
+      }
+    >
+      <TransactionsContent />
+    </React.Suspense>
   );
 }
