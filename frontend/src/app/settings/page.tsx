@@ -208,7 +208,7 @@ export default function SettingsPage() {
                       className="font-mono"
                     />
                     <p className="text-[11px] text-muted-foreground">
-                      Used to size your 50/30/20 spending &amp; SIP plan.
+                      Used to size your 60/30/10 plan (10% monthly savings).
                     </p>
                   </div>
                 </div>
@@ -251,7 +251,7 @@ export default function SettingsPage() {
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-1">
                     <label className="text-xs font-medium text-foreground">
-                      Monthly Savings Goal
+                      Monthly Savings Goal (10% Default)
                     </label>
                     <Input
                       type="number"
@@ -259,9 +259,12 @@ export default function SettingsPage() {
                       min="0"
                       value={savingsTarget}
                       onChange={(e) => setSavingsTarget(e.target.value)}
-                      placeholder="e.g. 10000"
+                      placeholder="Auto 10% of monthly income"
                       className="font-mono"
                     />
+                    <p className="text-[11px] text-muted-foreground">
+                      Leave blank to save 10% of your monthly income automatically.
+                    </p>
                   </div>
                   <div className="space-y-1">
                     <label className="text-xs font-medium text-foreground">

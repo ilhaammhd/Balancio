@@ -13,6 +13,7 @@ from app.services.financial_engine import (
     advance_commitment_due_date,
     calculate_financial_snapshot,
     evaluate_affordability,
+    generate_spending_and_investment_plan,
 )
 
 
@@ -284,4 +285,37 @@ def test_today_average_monthly_spending_and_deductions() -> None:
     assert snap.average_monthly_spending == Decimal("2500.00")
     assert snap.monthly_net_savings == Decimal("38000.00")
     assert len(snap.monthly_cashflow_series) == 6
+
+
+def test_default_monthly_savings_benchmark_is_ten_percent() -> None:
+    profile = _profile(
+        starting_balance=Decimal("10000.00"),
+        monthly_income_expected=Decimal("50000.00"),
+        monthly_savings_target=None,
+    )
+    transactions = [
+        _tx("t1", "income", "50000.00", date(2026, 12, 1), "Salary"),
+    ]
+    snap = calculate_financial_snapshot(
+        profile=profile,
+        transactions=transactions,
+        commitments=[],
+        budgets=[],
+        savings_goals=[],
+        savings_contributions=[],
+        as_of_date=date(2026, 12, 6),
+        period_month_str="2026-12",
+    )
+    plan = generate_spending_and_investment_plan(
+        profile=profile,
+        snapshot=snap,
+        transactions=transactions,
+        commitments=[],
+        budgets=[],
+    )
+    assert plan.invest_pct == Decimal("10.00")
+    assert plan.invest_recommended == Decimal("5000.00")
+    assert plan.needs_pct == Decimal("60.00")
+    assert plan.wants_pct == Decimal("30.00")
+
 

@@ -465,6 +465,26 @@ def calculate_financial_snapshot(
                     detail=f"Contributed {sym}{monthly_savings_contributed:,.2f} of {sym}{target:,.2f} planned this month.",
                 )
             )
+    elif monthly_income > ZERO:
+        ten_pct_target = q2(monthly_income * Decimal("0.10"))
+        actual_saved = max(monthly_savings_contributed, max(ZERO, monthly_net_savings))
+        if actual_saved >= ten_pct_target:
+            insights.append(
+                AccountantInsight(
+                    level="positive",
+                    title=f"On track for 10% monthly savings ({sym}{ten_pct_target:,.2f})",
+                    detail=f"Net monthly savings ({sym}{actual_saved:,.2f}, {savings_rate_pct}%) meets the 10% monthly benchmark.",
+                )
+            )
+        else:
+            gap = q2(ten_pct_target - actual_saved)
+            insights.append(
+                AccountantInsight(
+                    level="warning",
+                    title=f"Below 10% monthly savings target by {sym}{gap:,.2f}",
+                    detail=f"Aim to keep at least 10% ({sym}{ten_pct_target:,.2f}/mo) of your {sym}{monthly_income:,.2f} monthly income saved.",
+                )
+            )
 
     return FinancialSnapshot(
         as_of_date=today,
@@ -676,17 +696,16 @@ def generate_spending_and_investment_plan(
             fixed_by_cat[cname] = q2(fixed_by_cat.get(cname, ZERO) + eq)
             fixed_commitments_monthly = q2(fixed_commitments_monthly + eq)
 
-    # 3. Needs / Wants / Savings & Investment Split (50 / 30 / 20 adapted to real commitments)
+    # 3. Needs / Wants / Savings & Investment Split (60 / 30 / 10 — 10% monthly savings default)
     if income_basis > ZERO:
-        base_invest = max(
-            q2(profile.monthly_savings_target or ZERO),
-            q2(income_basis * Decimal("0.20")),
+        explicit_target = q2(profile.monthly_savings_target or ZERO)
+        base_invest = (
+            explicit_target
+            if explicit_target > ZERO
+            else q2(income_basis * Decimal("0.10"))
         )
-        # Cap target investment at 45% automatically unless user set higher explicit savings target
-        if not profile.monthly_savings_target:
-            base_invest = min(base_invest, q2(income_basis * Decimal("0.30")))
 
-        min_needs_floor = max(fixed_commitments_monthly, q2(income_basis * Decimal("0.50")))
+        min_needs_floor = max(fixed_commitments_monthly, q2(income_basis * Decimal("0.60")))
         if min_needs_floor >= income_basis:
             needs_recommended = income_basis
             invest_recommended = ZERO
@@ -923,7 +942,7 @@ def generate_spending_and_investment_plan(
     coaching_notes: list[str] = []
     if income_basis <= ZERO:
         headline = (
-            "Add your monthly salary or expected income so Balancio can size your exact 50/30/20 spending caps and monthly SIP plan."
+            "Add your monthly salary or expected income so Balancio can size your exact 60/30/10 spending caps (10% monthly savings) and SIP plan."
         )
         coaching_notes.append(
             "Record a salary credit under Income (or enable Demo INR Data) to unlock rupee-exact category caps and investment buckets."

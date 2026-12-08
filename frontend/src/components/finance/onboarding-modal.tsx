@@ -135,13 +135,20 @@ export function OnboardingModal({ open, onOpenChange }: OnboardingModalProps) {
     );
   }
 
-  // Live Plain-English Safe-Spend Preview
+  // Live Plain-English Safe-Spend Preview (with 10% Monthly Savings default)
   const balanceNum = Math.max(0, Number.parseFloat(startingBalance || "0") || 0);
+  const incomeNum = Math.max(0, Number.parseFloat(monthlyIncome || "0") || 0);
+  const recommendedTenPct = Math.round(
+    (incomeNum > 0 ? incomeNum : balanceNum) * 0.1,
+  );
+  const savingsGoalNum = savingsTarget
+    ? Math.max(0, Number.parseFloat(savingsTarget) || 0)
+    : recommendedTenPct;
   const totalBillsNum = commitments.reduce((sum, c) => {
     const val = Number.parseFloat(c.amount || "0");
     return sum + (Number.isFinite(val) && val > 0 ? val : 0);
   }, 0);
-  const freeToSpendNum = balanceNum - totalBillsNum;
+  const freeToSpendNum = balanceNum - totalBillsNum - Math.min(balanceNum, savingsGoalNum);
   const paydayPreview = computeNextPaydayPreview(
     salaryDay,
     showCustomPayday ? nextPayday : "",
@@ -184,7 +191,9 @@ export function OnboardingModal({ open, onOpenChange }: OnboardingModalProps) {
         next_payday: showCustomPayday && nextPayday ? nextPayday : null,
         monthly_savings_target: savingsTarget
           ? Number.parseFloat(savingsTarget)
-          : null,
+          : incomeNum > 0
+            ? Math.round(incomeNum * 0.1)
+            : null,
         commitments: parsedCommitments,
         categories: extraCats,
       });
@@ -280,7 +289,7 @@ export function OnboardingModal({ open, onOpenChange }: OnboardingModalProps) {
                 className="font-mono"
               />
               <p className="text-[11px] text-muted-foreground">
-                Used to suggest your 50/30/20 spending &amp; SIP plan.
+                Used to suggest your 60/30/10 plan (10% monthly savings).
               </p>
             </div>
 
@@ -342,16 +351,35 @@ export function OnboardingModal({ open, onOpenChange }: OnboardingModalProps) {
           </div>
 
           <div className="space-y-1">
-            <label className="block text-xs font-medium text-foreground">
-              Monthly Savings Goal ({sym})
-            </label>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="block text-xs font-medium text-foreground">
+                Monthly Savings Goal ({sym}){" "}
+                <span className="font-normal text-muted-foreground">
+                  (10% recommended)
+                </span>
+              </label>
+              {recommendedTenPct > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSavingsTarget(String(recommendedTenPct))}
+                  className="rounded-full border border-border bg-card px-2.5 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:border-primary"
+                >
+                  Use 10% ({sym}
+                  {recommendedTenPct.toLocaleString("en-IN")})
+                </button>
+              )}
+            </div>
             <Input
               type="number"
               step="0.01"
               min="0"
               value={savingsTarget}
               onChange={(e) => setSavingsTarget(e.target.value)}
-              placeholder="e.g. 10000 (how much you want to save each month)"
+              placeholder={
+                recommendedTenPct > 0
+                  ? `Auto 10% (${sym}${recommendedTenPct.toLocaleString("en-IN")}/month)`
+                  : "Defaults to 10% of your monthly income"
+              }
               className="font-mono"
             />
           </div>
@@ -497,12 +525,23 @@ export function OnboardingModal({ open, onOpenChange }: OnboardingModalProps) {
             <Sparkles className="h-3.5 w-3.5 text-highlight" />
             <span>Your Live Safe-to-Spend Preview</span>
           </div>
-          <div className="mt-2 grid grid-cols-3 gap-2 text-[11px]">
+          <div className="mt-2 grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
             <div className="rounded-lg border border-border bg-background/60 p-2">
               <p className="text-muted-foreground">Cash Today</p>
               <p className="mt-0.5 font-mono text-sm font-semibold text-foreground">
                 {sym}
                 {balanceNum.toLocaleString("en-IN", { maximumFractionDigits: 0 })}
+              </p>
+            </div>
+            <div className="rounded-lg border border-border bg-background/60 p-2">
+              <p className="text-muted-foreground">
+                {savingsTarget ? "Savings Goal" : "10% Savings"}
+              </p>
+              <p className="mt-0.5 font-mono text-sm font-semibold text-foreground">
+                -{sym}
+                {savingsGoalNum.toLocaleString("en-IN", {
+                  maximumFractionDigits: 0,
+                })}
               </p>
             </div>
             <div className="rounded-lg border border-border bg-background/60 p-2">

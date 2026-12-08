@@ -148,8 +148,8 @@ export default function BudgetsPage() {
               Budget &amp; Investment Planner
             </h1>
             <p className="text-xs text-muted-foreground">
-              AI-recommended category spending limits, 50/30/20 cashflow split,
-              and monthly SIP / investment allocation.
+              AI-recommended category spending limits, 60/30/10 cashflow split
+              (10% monthly savings), and monthly SIP / investment allocation.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">

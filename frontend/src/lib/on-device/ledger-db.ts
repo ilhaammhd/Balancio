@@ -229,7 +229,7 @@ function activeProfileView(vault: OnDeviceVault): Profile {
       salary_day: 1,
       starting_balance: vault.demo_starting_balance || "24500.00",
       starting_balance_as_of: null,
-      monthly_savings_target: "20000.00",
+      monthly_savings_target: "8500.00",
     };
   }
   return { ...vault.profile };
@@ -398,17 +398,17 @@ function seedDemoRecords(vault: OnDeviceVault): void {
     current_amount: "45000.00",
     currency_code: "INR",
     target_date: null,
-    monthly_contribution_target: "12000.00",
+    monthly_contribution_target: "8500.00",
     is_protected: true,
     status: "active",
     progress_pct: "30.00",
-    notes: "Protected liquid emergency buffer",
+    notes: "Protected liquid emergency buffer (10% monthly savings)",
     is_demo: true,
   });
   vault.savings_contributions.push({
     id: uid(),
     goal_id: goalId,
-    amount: "12000.00",
+    amount: "8500.00",
     contributed_on: `${pm}-03`,
     allocation_type: "reserve",
     transaction_id: null,

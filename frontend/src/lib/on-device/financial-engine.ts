@@ -510,6 +510,26 @@ export function calculateFinancialSnapshot(params: {
         detail: `Contributed ${fmtMoney(monthlySavingsContributed, sym)} of ${fmtMoney(savingsTargetCents, sym)} planned this month.`,
       });
     }
+  } else if (monthlyIncome > 0) {
+    const tenPctTarget = Math.round(monthlyIncome * 0.1);
+    const actualSaved = Math.max(
+      monthlySavingsContributed,
+      Math.max(0, monthlyNetSavings),
+    );
+    if (actualSaved >= tenPctTarget) {
+      insights.push({
+        level: "positive",
+        title: `On track for 10% monthly savings (${fmtMoney(tenPctTarget, sym)})`,
+        detail: `Net monthly savings (${fmtMoney(actualSaved, sym)}, ${savingsRatePct}%) meets the 10% monthly benchmark.`,
+      });
+    } else {
+      const gap = tenPctTarget - actualSaved;
+      insights.push({
+        level: "warning",
+        title: `Below 10% monthly savings target by ${fmtMoney(gap, sym)}`,
+        detail: `Aim to keep at least 10% (${fmtMoney(tenPctTarget, sym)}/mo) of your ${fmtMoney(monthlyIncome, sym)} monthly income saved.`,
+      });
+    }
   }
 
   return {
@@ -714,13 +734,13 @@ export function generateSpendingAndInvestmentPlan(params: {
 
   if (incomeBasis > 0) {
     const explicitSavingsTarget = toCents(profile.monthly_savings_target);
-    let baseInvest = Math.max(explicitSavingsTarget, Math.round(incomeBasis * 0.2));
-    if (!explicitSavingsTarget) {
-      baseInvest = Math.min(baseInvest, Math.round(incomeBasis * 0.3));
-    }
+    const baseInvest =
+      explicitSavingsTarget > 0
+        ? explicitSavingsTarget
+        : Math.round(incomeBasis * 0.1);
     const minNeedsFloor = Math.max(
       fixedCommitmentsMonthly,
-      Math.round(incomeBasis * 0.5),
+      Math.round(incomeBasis * 0.6),
     );
     if (minNeedsFloor >= incomeBasis) {
       needsRecommended = incomeBasis;
@@ -962,7 +982,7 @@ export function generateSpendingAndInvestmentPlan(params: {
   let headline: string;
   if (incomeBasis <= 0) {
     headline =
-      "Add your monthly salary or expected income so Balancio can size your exact 50/30/20 spending caps and monthly SIP plan.";
+      "Add your monthly salary or expected income so Balancio can size your exact 60/30/10 spending caps (10% monthly savings) and SIP plan.";
     coachingNotes.push(
       "Record a salary credit under Income (or enable Demo INR Data) to unlock rupee-exact category caps and investment buckets.",
     );

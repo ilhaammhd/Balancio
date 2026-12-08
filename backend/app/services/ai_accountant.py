@@ -395,7 +395,7 @@ def _execute_read_tool(
 
     if tool_name == "plan_salary_allocation":
         salary_base = snap.monthly_income if snap.monthly_income > 0 else q2(profile.monthly_income_expected)
-        savings_target = q2(profile.monthly_savings_target) or q2(salary_base * Decimal("0.20"))
+        savings_target = q2(profile.monthly_savings_target) or q2(salary_base * Decimal("0.10"))
         commitments_total = snap.reserved_commitments
         remaining_for_living = q2(salary_base - commitments_total - savings_target)
         daily_target = (
@@ -607,6 +607,7 @@ def _run_deterministic_fallback(
             "recommend",
             "spending limit",
             "category limit",
+            "60/30/10",
             "50/30/20",
             "how should i spend",
             "how to spend",

@@ -166,9 +166,9 @@ function buildOfflineResponse(
     };
   }
 
-  // 5. Spending limits & investment plan ("invest", "sip", "limit", "how should i spend", "50/30/20")
+  // 5. Spending limits & investment plan ("invest", "sip", "limit", "how should i spend", "60/30/10")
   if (
-    /\b(invest|sip|limit|recommend|blueprint|50\/30\/20|allocate|plan|budget)\b/i.test(
+    /\b(invest|sip|limit|recommend|blueprint|60\/30\/10|50\/30\/20|allocate|plan|budget)\b/i.test(
       prompt,
     )
   ) {
