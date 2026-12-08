@@ -5,7 +5,6 @@ import Link from "next/link";
 import { Check, Plus, Receipt, Trash2 } from "lucide-react";
 import { useFinance } from "@/components/finance/finance-provider";
 import { AppShell } from "@/components/layout/app-shell";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -223,14 +222,11 @@ export default function ExpensesPage() {
                       <div className="flex min-w-0 items-center gap-2.5">
                         <Receipt className="h-4 w-4 shrink-0 text-highlight" />
                         <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <p className="truncate text-xs font-medium">{c.title}</p>
-                            <Badge variant="outline" className="text-[10px]">
-                              {c.frequency}
-                            </Badge>
-                          </div>
+                          <p className="truncate text-xs font-medium text-foreground">
+                            {c.title}
+                          </p>
                           <p className="text-[11px] text-muted-foreground">
-                            Due: {c.next_due_date}
+                            Due {c.next_due_date} &bull; {c.frequency}
                           </p>
                         </div>
                       </div>

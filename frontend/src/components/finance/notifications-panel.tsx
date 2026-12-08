@@ -202,12 +202,12 @@ export function NotificationsSheet({
             </div>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1">
             {unreadCount > 0 && (
               <button
                 type="button"
                 onClick={onMarkAllRead}
-                className="flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
               >
                 <CheckCheck className="h-3.5 w-3.5" />
                 <span>Read all</span>
