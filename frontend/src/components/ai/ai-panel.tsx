@@ -2,6 +2,8 @@
 
 import * as React from "react";
 import { Check, Loader2, Send, Sparkles, User, X } from "lucide-react";
+import Link from "next/link";
+import { FormattedAiMessage } from "@/components/ai/formatted-ai-message";
 import { useFinance } from "@/components/finance/finance-provider";
 import { Badge } from "@/components/ui/badge";
 import { BrandLogo } from "@/components/ui/brand-logo";
@@ -194,12 +196,17 @@ export function AIPanel({ onClose }: { onClose?: () => void }) {
         </div>
       )}
 
-      {/* Setup Banner when LLM key is omitted */}
+      {/* Subtle Optional Gemini Keys Tip when running offline engine */}
       {status && !status.llm_configured && (
-        <div className="border-b border-border bg-secondary/40 px-4 py-2 text-[11px] leading-relaxed text-muted-foreground">
-          Deterministic Tool Mode active. Add free Google AI Studio keys to{" "}
-          <code className="font-mono text-foreground">GEMINI_API_KEYS</code> in{" "}
-          <code className="font-mono text-foreground">.env</code> for auto-failover LLM reasoning.
+        <div className="flex items-center justify-between gap-2 border-b border-border bg-secondary/45 px-4 py-2 text-[11px] text-muted-foreground">
+          <span>On-Phone Instant AI active</span>
+          <Link
+            href="/settings"
+            onClick={onClose}
+            className="font-medium text-foreground underline hover:opacity-80"
+          >
+            Add Gemini Key
+          </Link>
         </div>
       )}
 
@@ -235,20 +242,16 @@ export function AIPanel({ onClose }: { onClose?: () => void }) {
                 )}
                 <div
                   className={cn(
-                    "max-w-[85%] space-y-2 rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed",
+                    "max-w-[86%] space-y-2 rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed",
                     isUser
-                      ? "border border-border bg-secondary text-secondary-foreground"
+                      ? "bg-[#0E3B2E] text-white dark:bg-white dark:text-black"
                       : "solid-surface text-foreground",
                   )}
                 >
-                  <div className="whitespace-pre-wrap">{msg.content}</div>
-
-                  {msg.tool_name && !msg.requires_confirmation && (
-                    <div className="pt-1">
-                      <Badge variant="outline" className="font-mono text-[10px]">
-                        tool: {msg.tool_name}
-                      </Badge>
-                    </div>
+                  {isUser ? (
+                    <div className="whitespace-pre-wrap">{msg.content}</div>
+                  ) : (
+                    <FormattedAiMessage content={msg.content} />
                   )}
 
                   {msg.requires_confirmation && (

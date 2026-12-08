@@ -82,6 +82,44 @@ export function getOnDeviceAiStatus(): AIStatus {
   };
 }
 
+function formatHumanMonth(ym: string): string {
+  const [y, m] = ym.slice(0, 7).split("-").map(Number);
+  const months = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+  ];
+  return m ? `${months[(m - 1) % 12]} ${y}` : ym;
+}
+
+function formatHumanDate(iso: string): string {
+  const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
+  const months = [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+  ];
+  return m ? `${String(d).padStart(2, "0")} ${months[(m - 1) % 12]} ${y}` : iso;
+}
+
 function buildOfflineResponse(
   prompt: string,
   activeMonth?: string,
@@ -94,6 +132,8 @@ function buildOfflineResponse(
   const snap = dash.snapshot;
   const sym = snap.currency_symbol || "₹";
   const plan = onDeviceDb.getBudgetRecommendations(activeMonth);
+  const monthLabel = formatHumanMonth(snap.period_month);
+  const paydayLabel = formatHumanDate(snap.effective_payday);
 
   // 1. Propose adding a transaction ("add 450 expense for food", "record 2500 shopping")
   const addMatch = prompt.match(
@@ -108,7 +148,7 @@ function buildOfflineResponse(
       (isIncome ? "Salary" : "Food");
 
     return {
-      content: `Ready to record a **${sym}${amount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}** ${isIncome ? "income" : "expense"} under **${matchedCat}** on **${todayIsoDate()}**. Tap **Confirm** below to save it to your phone ledger.`,
+      content: `Ready to save **${sym}${amount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}** as ${isIncome ? "income" : "an expense"} under **${matchedCat}** (${formatHumanDate(todayIsoDate())}).\n\nTap **Confirm & Record** below to add it to your ledger.`,
       pendingAction: {
         action_type: "add_transaction",
         summary: `Record ${isIncome ? "Income" : "Expense"}: ${sym}${amount.toFixed(2)} (${matchedCat})`,
@@ -125,7 +165,7 @@ function buildOfflineResponse(
   // 2. Apply recommended spending limits
   if (/\bapply\b.*\b(budget|limit|cap|recommend)/i.test(prompt)) {
     return {
-      content: `I calculated **${plan.category_recommendations.length}** category spending caps for **${plan.period_month}** based on your **${sym}${Number(plan.income_basis).toLocaleString("en-IN")}** income basis. Confirm below to apply all recommended monthly limits.`,
+      content: `I prepared **${plan.category_recommendations.length}** monthly category limits for **${formatHumanMonth(plan.period_month)}** based on your **${sym}${Number(plan.income_basis).toLocaleString("en-IN")}** income.\n\nTap **Confirm & Record** below to apply them.`,
       pendingAction: {
         action_type: "apply_recommended_budgets",
         summary: `Apply ${plan.category_recommendations.length} recommended monthly spending limits for ${plan.period_month}`,
@@ -141,7 +181,7 @@ function buildOfflineResponse(
   if (goalMatch && /\b(create|set|start|new)\b/i.test(prompt)) {
     const targetAmt = Number.parseFloat(goalMatch[1]);
     return {
-      content: `Ready to create a protected savings goal with a target of **${sym}${targetAmt.toLocaleString("en-IN")}**. Confirm below to add it.`,
+      content: `Ready to create a protected savings goal for **${sym}${targetAmt.toLocaleString("en-IN")}**.\n\nTap **Confirm & Record** below to save it.`,
       pendingAction: {
         action_type: "create_savings_goal",
         summary: `Create Protected Savings Goal (${sym}${targetAmt.toFixed(2)})`,
@@ -153,7 +193,23 @@ function buildOfflineResponse(
     };
   }
 
-  // 4. Affordability check ("can i spend 3000", "afford 5000")
+  // 4. Today's spending query ("how much did i spend today")
+  if (/\btoday\b/i.test(prompt) && /\b(spend|spent|expense)\b/i.test(prompt)) {
+    return {
+      content: `### Today's Spending\nToday's total recorded spending is **${fmtMoney(toCents(snap.today_spending), sym)}**.\n- **Safe Daily Limit:** ${fmtMoney(toCents(snap.daily_safe_to_spend), sym)}/day\n- **This Month Total Spent:** ${fmtMoney(toCents(snap.total_expenses), sym)}`,
+      pendingAction: null,
+    };
+  }
+
+  // 4b. Average monthly spending query
+  if (/\baverage\b/i.test(prompt) && /\b(month|spend|expense)\b/i.test(prompt)) {
+    return {
+      content: `### Average Monthly Spending\nYour average monthly spending is **${fmtMoney(toCents(snap.average_monthly_spending), sym)}** across **${snap.active_spending_months}** active month(s).\n- **This Month (${monthLabel}):** ${fmtMoney(toCents(snap.total_expenses), sym)}\n- **Safe Daily Limit:** ${fmtMoney(toCents(snap.daily_safe_to_spend), sym)}/day`,
+      pendingAction: null,
+    };
+  }
+
+  // 5. Affordability check ("can i spend 3000", "afford 5000")
   const affordMatch = prompt.match(
     /\b(?:can i|afford|spend|buy)\b[^0-9₹$€£]*[₹$€£]?\s*(\d+(?:\.\d{1,2})?)/i,
   );
@@ -161,22 +217,29 @@ function buildOfflineResponse(
     const amt = Number.parseFloat(affordMatch[1]);
     const res = evaluateAffordability(snap, amt);
     return {
-      content: `### Affordability Verdict\n${String(res.verdict)}\n\n- **Free-to-Spend Before:** ${fmtMoney(toCents(snap.discretionary_remaining), sym)}\n- **Free-to-Spend After:** ${fmtMoney(toCents(String(res.discretionary_after)), sym)}\n- **New Daily Safe Allowance:** ${fmtMoney(toCents(String(res.daily_safe_spend_after)), sym)}/day (${snap.days_until_payday} days to payday)`,
+      content: `### Can You Spend ${fmtMoney(toCents(amt), sym)}?\n${String(res.verdict)}\n- **Free Cash Before:** ${fmtMoney(toCents(snap.discretionary_remaining), sym)}\n- **Free Cash After:** ${fmtMoney(toCents(String(res.discretionary_after)), sym)}\n- **New Safe Daily Limit:** ${fmtMoney(toCents(String(res.daily_safe_spend_after)), sym)}/day (${snap.days_until_payday} days until ${paydayLabel})`,
       pendingAction: null,
     };
   }
 
-  // 5. Spending limits & investment plan ("invest", "sip", "limit", "how should i spend", "60/30/10")
+  // 6. Spending limits & investment plan ("invest", "sip", "limit", "how should i spend", "60/30/10")
   if (
     /\b(invest|sip|limit|recommend|blueprint|60\/30\/10|50\/30\/20|allocate|plan|budget)\b/i.test(
       prompt,
     )
   ) {
+    if (toCents(plan.income_basis) <= 0 && plan.category_recommendations.length === 0) {
+      return {
+        content: `### Your 60 / 30 / 10 Spend & Invest Plan\nAdd your monthly salary or current cash first so I can calculate exact rupee caps for you.\n- **60% Essentials:** Rent, bills, groceries, and travel\n- **30% Lifestyle:** Dining, shopping, and personal wants\n- **10% Monthly Savings:** Emergency reserve and monthly SIP\n\nTap **Get Started** on Home (or say **"Add 45000 salary"** right here) to unlock your exact numbers.`,
+        pendingAction: null,
+      };
+    }
+
     const topCaps = plan.category_recommendations
       .slice(0, 5)
       .map(
         (c) =>
-          `- **${c.category_name}** (${c.tier}): Cap at **${fmtMoney(toCents(c.recommended_limit), sym)}/mo** *(spent ${fmtMoney(toCents(c.current_month_spent), sym)})*`,
+          `- **${c.category_name}** (${c.tier}): Limit **${fmtMoney(toCents(c.recommended_limit), sym)}/mo** (spent ${fmtMoney(toCents(c.current_month_spent), sym)})`,
       )
       .join("\n");
     const buckets = plan.investment_allocations
@@ -187,22 +250,35 @@ function buildOfflineResponse(
       .join("\n");
 
     return {
-      content: `### Spend & Invest Blueprint (${plan.period_month})\n${plan.headline}\n\n**Recommended Category Caps:**\n${topCaps || "- Add income or expenses to generate category caps."}\n\n**Monthly Investment Split (${fmtMoney(toCents(plan.invest_recommended), sym)}/mo):**\n${buckets}\n\n*Tip: Say **"Apply recommended budgets"** to set these caps in 1 tap.*`,
+      content: `### Spend & Invest Plan (${formatHumanMonth(plan.period_month)})\n${plan.headline}\n\n### Recommended Category Limits\n${topCaps}\n\n### 10% Monthly Savings & Investment Split (${fmtMoney(toCents(plan.invest_recommended), sym)}/mo)\n${buckets}\n\nSay **"Apply recommended budgets"** to set these limits automatically.`,
       pendingAction: null,
     };
   }
 
-  // 6. Default exact financial snapshot summary
+  // 7. Friendly empty-vault guide when no money or transactions have been entered yet
+  const hasAnyMoney =
+    toCents(snap.available_balance) !== 0 ||
+    toCents(snap.monthly_income) > 0 ||
+    toCents(snap.total_expenses) > 0;
+
+  if (!hasAnyMoney) {
+    return {
+      content: `### Let's Set Up Your Money\nYour balance is currently **${sym}0.00** because no cash or salary has been added yet.\n- Tap **Get Started** on the Home screen (or **Try Demo**) to load numbers in seconds\n- Say **"Add 50000 salary"** to log your monthly income\n- Say **"Add 350 expense for Food"** to log an expense`,
+      pendingAction: null,
+    };
+  }
+
+  // 8. Clean plain-English financial snapshot summary
   const topCats = snap.category_breakdown
     .slice(0, 4)
     .map(
       (c) =>
-        `- **${c.category_name}**: ${fmtMoney(toCents(c.amount), sym)} (${c.share_pct}%)`,
+        `- **${c.category_name}**: ${fmtMoney(toCents(c.amount), sym)} (${Math.round(Number(c.share_pct))}%)`,
     )
     .join("\n");
 
   return {
-    content: `### Your On-Phone Financial Summary (${snap.period_month})\n- **Available Balance:** ${fmtMoney(toCents(snap.available_balance), sym)}\n- **Reserved Bills & Protected Savings:** ${fmtMoney(toCents(snap.reserved_commitments) + toCents(snap.protected_savings_reserved), sym)}\n- **Free-to-Spend Before Payday:** ${fmtMoney(toCents(snap.discretionary_remaining), sym)}\n- **Daily Safe Allowance:** **${fmtMoney(toCents(snap.daily_safe_to_spend), sym)}/day** (${snap.days_until_payday} days until ${snap.effective_payday})\n- **This Month Income / Expenses:** ${fmtMoney(toCents(snap.monthly_income), sym)} in / ${fmtMoney(toCents(snap.total_expenses), sym)} out (Savings rate: ${snap.savings_rate_pct}%)\n\n${topCats ? `**Top Spending Categories:**\n${topCats}` : "*No expenses logged for this month yet.*"}`,
+    content: `### Financial Summary (${monthLabel})\n- **Total Balance:** ${fmtMoney(toCents(snap.available_balance), sym)}\n- **Kept Aside for Bills & Savings:** ${fmtMoney(toCents(snap.reserved_commitments) + toCents(snap.protected_savings_reserved), sym)}\n- **Free to Spend:** ${fmtMoney(toCents(snap.discretionary_remaining), sym)}\n- **Safe Daily Limit:** **${fmtMoney(toCents(snap.daily_safe_to_spend), sym)}/day** (${snap.days_until_payday} days until ${paydayLabel})\n- **This Month:** ${fmtMoney(toCents(snap.monthly_income), sym)} income / ${fmtMoney(toCents(snap.total_expenses), sym)} spent (${snap.savings_rate_pct}% saved)${topCats ? `\n\n### Top Spending Categories\n${topCats}` : ""}`,
     pendingAction: null,
   };
 }
