@@ -201,6 +201,9 @@ export interface AIStatus {
   provider: string;
   model: string;
   mode: "llm_tool_calling" | "deterministic_fallback";
+  total_keys?: number;
+  active_keys?: number;
+  fallback_models?: string[];
   message: string;
 }
 

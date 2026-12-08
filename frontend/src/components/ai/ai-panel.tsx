@@ -150,7 +150,11 @@ export function AIPanel({ onClose }: { onClose?: () => void }) {
             <div className="flex items-center gap-1.5">
               <span className="h-1.5 w-1.5 rounded-full bg-primary" />
               <span className="text-[11px] text-muted-foreground">
-                {status?.llm_configured ? "LLM Connected" : "Engine Mode"}
+                {status?.llm_configured
+                  ? status.total_keys && status.total_keys > 1
+                    ? `LLM Connected (${status.active_keys ?? status.total_keys}/${status.total_keys} keys)`
+                    : "LLM Connected"
+                  : "Engine Mode"}
               </span>
             </div>
           </div>
@@ -190,9 +194,9 @@ export function AIPanel({ onClose }: { onClose?: () => void }) {
       {/* Setup Banner when LLM key is omitted */}
       {status && !status.llm_configured && (
         <div className="border-b border-border bg-secondary/40 px-4 py-2 text-[11px] leading-relaxed text-muted-foreground">
-          Deterministic Tool Mode active. Add{" "}
-          <code className="font-mono text-foreground">LLM_API_KEY</code> in{" "}
-          <code className="font-mono text-foreground">.env</code> for full LLM reasoning.
+          Deterministic Tool Mode active. Add free Google AI Studio keys to{" "}
+          <code className="font-mono text-foreground">GEMINI_API_KEYS</code> in{" "}
+          <code className="font-mono text-foreground">.env</code> for auto-failover LLM reasoning.
         </div>
       )}
 

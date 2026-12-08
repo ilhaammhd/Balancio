@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
+import time
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Literal, Optional
@@ -9,7 +11,7 @@ from typing import Any, Literal, Optional
 import httpx
 from pydantic import BaseModel, Field, ValidationError
 
-from app.core.config import Settings
+from app.core.config import LLMCandidate, Settings
 from app.repositories.base import FinanceRepository
 from app.schemas.finance import (
     AIChatResponse,
@@ -102,24 +104,162 @@ def _compute_snapshot(
     return profile, snapshot
 
 
+logger = logging.getLogger("balancio.ai")
+
+# In-memory health tracking for multi-key / multi-model automatic failover.
+# Maps raw api_key -> monotonic timestamp until which a dead/revoked key is skipped.
+_DEAD_KEY_UNTIL: dict[str, float] = {}
+# Maps (api_key, model) -> monotonic timestamp until which a rate-limited/errored slot cools down.
+_SLOT_COOLDOWN_UNTIL: dict[tuple[str, str], float] = {}
+
+_DEAD_KEY_TTL_SECONDS = 3600.0
+
+
+class LLMFailoverExhaustedError(RuntimeError):
+    """Raised when every configured API key and fallback model slot fails."""
+
+
+def reset_llm_key_health() -> None:
+    """Clear in-memory key cooldown and dead-key state (used in tests and config reloads)."""
+    _DEAD_KEY_UNTIL.clear()
+    _SLOT_COOLDOWN_UNTIL.clear()
+
+
+def _is_key_dead(api_key: str, now: Optional[float] = None) -> bool:
+    ts = now if now is not None else time.monotonic()
+    exp = _DEAD_KEY_UNTIL.get(api_key)
+    if exp is None:
+        return False
+    if ts >= exp:
+        _DEAD_KEY_UNTIL.pop(api_key, None)
+        return False
+    return True
+
+
+def _is_slot_cooling_down(api_key: str, model: str, now: Optional[float] = None) -> bool:
+    ts = now if now is not None else time.monotonic()
+    exp = _SLOT_COOLDOWN_UNTIL.get((api_key, model))
+    if exp is None:
+        return False
+    if ts >= exp:
+        _SLOT_COOLDOWN_UNTIL.pop((api_key, model), None)
+        return False
+    return True
+
+
+def _record_candidate_failure(
+    candidate: LLMCandidate,
+    exc: Exception,
+    default_cooldown_seconds: int,
+) -> str:
+    """
+    Classify an HTTP/network failure and mark either the entire API key as dead
+    (401/403 or Google AI Studio 400 API_KEY_INVALID) or put `(key, model)` on cooldown (429/404/5xx/timeout).
+    Never logs or returns raw API keys.
+    """
+    now = time.monotonic()
+    slot_label = f"{candidate.provider}:{candidate.model}[key#{candidate.key_slot}]"
+
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code
+        body_lower = (exc.response.text or "").lower()
+        is_invalid_key_400 = code == 400 and any(
+            marker in body_lower
+            for marker in (
+                "api_key_invalid",
+                "api key not valid",
+                "invalid api key",
+                "api key expired",
+                "keyInvalid".lower(),
+            )
+        )
+        if code in (401, 403) or is_invalid_key_400:
+            _DEAD_KEY_UNTIL[candidate.api_key] = now + _DEAD_KEY_TTL_SECONDS
+            reason = f"{slot_label} rejected (HTTP {code} dead/invalid key)"
+            logger.warning("LLM failover: %s — rotating to next key", reason)
+            return reason
+
+        if code == 429:
+            retry_hdr = exc.response.headers.get("Retry-After", "").strip()
+            cooldown = float(default_cooldown_seconds)
+            if retry_hdr:
+                try:
+                    cooldown = min(max(float(retry_hdr), 5.0), 3600.0)
+                except ValueError:
+                    pass
+            _SLOT_COOLDOWN_UNTIL[(candidate.api_key, candidate.model)] = now + cooldown
+            reason = f"{slot_label} hit rate/quota limit (HTTP 429)"
+            logger.warning("LLM failover: %s — rotating to next key/model", reason)
+            return reason
+
+        if code == 404:
+            _SLOT_COOLDOWN_UNTIL[(candidate.api_key, candidate.model)] = now + 600.0
+            reason = f"{slot_label} model unavailable (HTTP 404)"
+            logger.warning("LLM failover: %s — trying next model/key", reason)
+            return reason
+
+        _SLOT_COOLDOWN_UNTIL[(candidate.api_key, candidate.model)] = now + min(
+            float(default_cooldown_seconds), 30.0
+        )
+        reason = f"{slot_label} returned HTTP {code}"
+        logger.warning("LLM failover: %s — trying next candidate", reason)
+        return reason
+
+    _SLOT_COOLDOWN_UNTIL[(candidate.api_key, candidate.model)] = now + min(
+        float(default_cooldown_seconds), 20.0
+    )
+    reason = f"{slot_label} network error ({type(exc).__name__})"
+    logger.warning("LLM failover: %s — trying next candidate", reason)
+    return reason
+
+
 def get_ai_status(settings: Settings) -> AIStatusResponse:
-    if settings.is_ai_configured:
+    candidates = settings.llm_candidates
+    if candidates:
+        primary = candidates[0]
+        unique_keys = list(dict.fromkeys(c.api_key for c in candidates))
+        total_keys = len(unique_keys)
+        active_keys = sum(1 for k in unique_keys if not _is_key_dead(k))
+        fallback_models = [
+            m for m in dict.fromkeys(c.model for c in candidates) if m != primary.model
+        ]
+        fb_note = (
+            f" + model failover ({', '.join(fallback_models)})"
+            if fallback_models
+            else ""
+        )
+        if total_keys > 1:
+            msg = (
+                f"Connected to {primary.provider} ({primary.model}) with {total_keys} API keys armed "
+                f"({active_keys} healthy) for automatic key rotation{fb_note}."
+            )
+        else:
+            msg = (
+                f"Connected to {primary.provider} ({primary.model}) with 1 API key"
+                f"{fb_note}. Add comma-separated keys in GEMINI_API_KEYS for multi-key failover."
+            )
         return AIStatusResponse(
             llm_configured=True,
-            provider=settings.llm_provider,
-            model=settings.llm_model,
+            provider=primary.provider,
+            model=primary.model,
             mode="llm_tool_calling",
-            message=f"Connected to {settings.llm_provider} ({settings.llm_model}) with validated financial tools.",
+            total_keys=total_keys,
+            active_keys=active_keys,
+            fallback_models=fallback_models,
+            message=msg,
         )
     return AIStatusResponse(
         llm_configured=False,
         provider=settings.llm_provider,
         model=settings.llm_model,
         mode="deterministic_fallback",
+        total_keys=0,
+        active_keys=0,
+        fallback_models=[],
         message=(
-            "LLM_API_KEY is not configured. Running in Deterministic Tool Mode—"
+            "No LLM API keys configured. Running in Deterministic Tool Mode—"
             "core financial questions and transaction entry work via the Financial Engine. "
-            "Add LLM_API_KEY in .env to enable full natural-language LLM reasoning."
+            "Add comma-separated free Google AI Studio keys to GEMINI_API_KEYS in .env for automatic failover."
         ),
     )
 
@@ -653,6 +793,108 @@ OPENAI_TOOL_DEFINITIONS = [
 ]
 
 
+def _order_candidates_for_attempt(
+    candidates: list[LLMCandidate],
+    preferred: Optional[LLMCandidate],
+) -> list[LLMCandidate]:
+    """
+    Order healthy (non-dead, non-cooling-down) candidates first, keeping `preferred`
+    sticky across multi-turn tool calls when healthy. If all non-dead keys are in
+    rate-limit cooldown, append earliest-expiring non-dead slots as a last resort.
+    """
+    now = time.monotonic()
+    ordered_base = list(candidates)
+    if preferred is not None and preferred in ordered_base:
+        ordered_base.remove(preferred)
+        ordered_base.insert(0, preferred)
+
+    ready: list[LLMCandidate] = []
+    cooling: list[LLMCandidate] = []
+    for c in ordered_base:
+        if _is_key_dead(c.api_key, now):
+            continue
+        if _is_slot_cooling_down(c.api_key, c.model, now):
+            cooling.append(c)
+        else:
+            ready.append(c)
+
+    if ready:
+        return ready
+
+    cooling.sort(key=lambda c: _SLOT_COOLDOWN_UNTIL.get((c.api_key, c.model), 0.0))
+    return cooling
+
+
+def _sanitize_messages_for_provider(
+    messages: list[dict[str, Any]],
+    provider: str,
+) -> list[dict[str, Any]]:
+    """Strip Gemini-specific `extra_content` on tool_calls only if failing over to a non-Gemini provider."""
+    if provider == "gemini":
+        return messages
+    cleaned: list[dict[str, Any]] = []
+    for m in messages:
+        if m.get("role") == "assistant" and m.get("tool_calls"):
+            sanitized_tcs = [
+                {k: v for k, v in tc.items() if k != "extra_content"}
+                for tc in m["tool_calls"]
+            ]
+            cleaned.append({**m, "tool_calls": sanitized_tcs})
+        else:
+            cleaned.append(m)
+    return cleaned
+
+
+async def _post_chat_completion_with_failover(
+    *,
+    client: httpx.AsyncClient,
+    messages: list[dict[str, Any]],
+    candidates: list[LLMCandidate],
+    preferred: Optional[LLMCandidate],
+    settings: Settings,
+) -> tuple[dict[str, Any], LLMCandidate]:
+    """
+    Execute a chat completion request across the candidate key/model pool.
+    Automatically rotates on dead keys (400 invalid key / 401 / 403), quota/rate limits (429),
+    unavailable models (404), server errors (5xx), or timeouts.
+    """
+    attempt_order = _order_candidates_for_attempt(candidates, preferred)
+    if not attempt_order:
+        raise LLMFailoverExhaustedError("All configured API keys are currently marked dead/invalid.")
+
+    failures: list[str] = []
+    for candidate in attempt_order:
+        url = f"{candidate.base_url.rstrip('/')}/chat/completions"
+        payload_messages = _sanitize_messages_for_provider(messages, candidate.provider)
+        try:
+            resp = await client.post(
+                url,
+                headers={"Authorization": f"Bearer {candidate.api_key}"},
+                json={
+                    "model": candidate.model,
+                    "messages": payload_messages,
+                    "tools": OPENAI_TOOL_DEFINITIONS,
+                    "tool_choice": "auto",
+                    "temperature": 0.2,
+                },
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            choice = data["choices"][0]["message"]
+            _SLOT_COOLDOWN_UNTIL.pop((candidate.api_key, candidate.model), None)
+            return choice, candidate
+        except Exception as exc:
+            reason = _record_candidate_failure(
+                candidate, exc, settings.llm_key_cooldown_seconds
+            )
+            failures.append(reason)
+            continue
+
+    raise LLMFailoverExhaustedError(
+        f"Exhausted {len(failures)} LLM key/model slot(s): {'; '.join(failures)}"
+    )
+
+
 async def _run_openai_compatible_chat(
     message: str,
     history: list[AIMessageOut],
@@ -661,8 +903,10 @@ async def _run_openai_compatible_chat(
     active_month: Optional[str],
     settings: Settings,
 ) -> tuple[str, Optional[str], Optional[dict], bool, Optional[dict]]:
-    base_url = settings.llm_base_url.strip() or "https://api.openai.com/v1"
-    url = f"{base_url.rstrip('/')}/chat/completions"
+    candidates = settings.llm_candidates
+    if not candidates:
+        raise LLMFailoverExhaustedError("No LLM candidates configured.")
+
     system_prompt = (
         "You are Personal AI Accountant, a disciplined, clear, non-judgmental personal financial advisor. "
         "NEVER calculate or invent balances, totals, or dates yourself—always invoke the provided backend tools "
@@ -681,22 +925,17 @@ async def _run_openai_compatible_chat(
     last_tool_result: Optional[dict] = None
     pending_action: Optional[dict] = None
     requires_confirmation = False
+    sticky_candidate: Optional[LLMCandidate] = None
 
     async with httpx.AsyncClient(timeout=settings.llm_timeout_seconds) as client:
         for _ in range(4):
-            resp = await client.post(
-                url,
-                headers={"Authorization": f"Bearer {settings.llm_api_key}"},
-                json={
-                    "model": settings.llm_model,
-                    "messages": messages,
-                    "tools": OPENAI_TOOL_DEFINITIONS,
-                    "tool_choice": "auto",
-                    "temperature": 0.2,
-                },
+            choice, sticky_candidate = await _post_chat_completion_with_failover(
+                client=client,
+                messages=messages,
+                candidates=candidates,
+                preferred=sticky_candidate,
+                settings=settings,
             )
-            resp.raise_for_status()
-            choice = resp.json()["choices"][0]["message"]
             tool_calls = choice.get("tool_calls") or []
             if not tool_calls:
                 return (
@@ -776,17 +1015,17 @@ async def handle_ai_chat(
     history = repo.list_ai_messages(user_id, conv_id)
     user_msg = repo.add_ai_message(user_id, conv_id, role="user", content=message.strip())
 
-    if settings.is_ai_configured and settings.llm_provider in ("openai", "openai_compatible"):
+    if settings.llm_candidates:
         try:
             reply, tool_name, tool_result, req_conf, pending = await _run_openai_compatible_chat(
                 message, history, repo, user_id, active_month, settings
             )
         except Exception as exc:
-            # Graceful degradation if external LLM API errors out
+            # Graceful degradation if every configured key and fallback model is exhausted
             reply, tool_name, tool_result, req_conf, pending = _run_deterministic_fallback(
                 message, repo, user_id, active_month, settings
             )
-            reply = f"(External LLM unavailable: {type(exc).__name__}. Answered via Financial Engine.)\n\n{reply}"
+            reply = f"(All LLM keys/quotas unavailable: {type(exc).__name__}. Answered via Financial Engine.)\n\n{reply}"
     else:
         reply, tool_name, tool_result, req_conf, pending = _run_deterministic_fallback(
             message, repo, user_id, active_month, settings

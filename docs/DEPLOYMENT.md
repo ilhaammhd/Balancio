@@ -29,9 +29,11 @@ SUPABASE_URL=https://your-project.supabase.co
 SUPABASE_ANON_KEY=your-anon-key
 SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
 SUPABASE_JWT_SECRET=your-jwt-secret
-LLM_PROVIDER=openai
-LLM_MODEL=gpt-4o-mini
-LLM_API_KEY=sk-...
+LLM_PROVIDER=gemini
+LLM_MODEL=gemini-2.5-flash
+# Comma-separated free Google AI Studio keys — rotates automatically if one dies or hits 429 quota
+GEMINI_API_KEYS=AIzaSyKey1...,AIzaSyKey2...,AIzaSyKey3...
+GEMINI_FALLBACK_MODELS=gemini-2.5-flash-lite,gemini-2.0-flash
 ```
 
 ### Frontend (Public Variables Only)

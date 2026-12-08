@@ -281,9 +281,17 @@ export default function SettingsPage() {
                       : "—"}
                   </span>
                 </div>
+                {aiStatus && (aiStatus.total_keys ?? 0) > 0 && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-muted-foreground">Failover Key Pool</span>
+                    <span className="font-mono text-primary">
+                      {aiStatus.active_keys ?? aiStatus.total_keys} / {aiStatus.total_keys} healthy
+                    </span>
+                  </div>
+                )}
                 <p className="rounded-md border border-border bg-background/50 p-2.5 text-[11px] leading-relaxed text-muted-foreground">
                   {aiStatus?.message ||
-                    "Configure LLM_API_KEY in backend .env to enable external LLM reasoning. API keys stay strictly on the server."}
+                    "Configure comma-separated GEMINI_API_KEYS in backend .env for automatic multi-key failover. API keys stay strictly on the server."}
                 </p>
               </CardContent>
             </Card>

@@ -358,6 +358,9 @@ class AIStatusResponse(BaseModel):
     provider: str
     model: str
     mode: Literal["llm_tool_calling", "deterministic_fallback"]
+    total_keys: int = 0
+    active_keys: int = 0
+    fallback_models: list[str] = Field(default_factory=list)
     message: str
 
 

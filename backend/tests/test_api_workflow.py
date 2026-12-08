@@ -20,6 +20,7 @@ def test_full_financial_workflow_and_demo_isolation(tmp_path: Path) -> None:
     today = date.today()
     month_str = today.strftime("%Y-%m")
     next_payday = (today + timedelta(days=10)).isoformat()
+    upcoming_due_day = (today + timedelta(days=3)).day
 
     try:
         # 1. Onboarding
@@ -35,7 +36,7 @@ def test_full_financial_workflow_and_demo_isolation(tmp_path: Path) -> None:
                 "starting_balance": "10000.00",
                 "monthly_savings_target": "5000.00",
                 "commitments": [
-                    {"title": "Electricity Bill", "amount": "1500.00", "due_day": 15}
+                    {"title": "Electricity Bill", "amount": "1500.00", "due_day": upcoming_due_day}
                 ],
                 "categories": ["Coffee"],
             },
