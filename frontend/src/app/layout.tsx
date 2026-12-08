@@ -1,6 +1,7 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import { FinanceProvider } from "@/components/finance/finance-provider";
+import { PwaProvider } from "@/components/pwa/pwa-provider";
 import { ThemeProvider } from "@/components/theme-provider";
 import "./globals.css";
 
@@ -16,10 +17,44 @@ const jetbrainsMono = JetBrains_Mono({
   display: "swap",
 });
 
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 1,
+  viewportFit: "cover",
+  themeColor: [
+    { media: "(prefers-color-scheme: dark)", color: "#080808" },
+    { media: "(prefers-color-scheme: light)", color: "#F8FAFC" },
+  ],
+};
+
 export const metadata: Metadata = {
+  applicationName: "Balancio",
   title: "Balancio — Personal AI Accountant",
   description:
     "Apple-inspired Liquid Glass personal finance assistant for salary, expenses, commitments, analytics, and AI guidance.",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "Balancio",
+  },
+  formatDetection: {
+    telephone: false,
+  },
+  icons: {
+    icon: [
+      { url: "/icons/icon.svg", type: "image/svg+xml" },
+      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
+    apple: [
+      {
+        url: "/icons/apple-touch-icon.png",
+        sizes: "180x180",
+        type: "image/png",
+      },
+    ],
+  },
 };
 
 export default function RootLayout({
@@ -40,7 +75,9 @@ export default function RootLayout({
           enableSystem
           disableTransitionOnChange
         >
-          <FinanceProvider>{children}</FinanceProvider>
+          <PwaProvider>
+            <FinanceProvider>{children}</FinanceProvider>
+          </PwaProvider>
         </ThemeProvider>
       </body>
     </html>

@@ -155,3 +155,14 @@
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (display-mode: standalone) {
+  html,
+  body {
+    overscroll-behavior-y: none;
+  }
+}

@@ -84,3 +84,20 @@ docker compose up -d --build
 - [x] Security response headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`)
 - [x] `CORS_ORIGINS` restricted strictly to your frontend origin(s)
 - [x] `.env`, `*.db`, `node_modules/`, and `.next/` excluded via `.gitignore`
+
+---
+
+## 6. Install as a Mobile App on iPhone & Android ($0/month PWA)
+
+Balancio ships with a built-in Web App Manifest (`/manifest.webmanifest`), monochrome icons (`/icons/*`), an offline-resilient service worker (`/sw.js`), and full-screen standalone notch safe-areas.
+
+### Install on Android (Chrome)
+1. Deploy your frontend to Vercel (HTTPS is required by mobile browsers for PWA installation) and open your URL in **Chrome**.
+2. Tap **Install** in the top header (or open **Settings -> Mobile App -> Install Balancio App**, or tap Chrome's **⋮ -> Install app**).
+3. Balancio appears on your Android home screen and app drawer and launches full-screen without browser bars.
+
+### Install on iPhone / iPad (Safari)
+1. Open your deployed HTTPS Vercel URL in **Safari**.
+2. Tap the **Share** icon at the bottom of Safari.
+3. Scroll down and tap **Add to Home Screen**, then tap **Add**.
+4. Open **Balancio** from your iPhone home screen for native full-screen black-translucent status bar and bottom navigation.

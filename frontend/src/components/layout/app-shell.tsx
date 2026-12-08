@@ -9,6 +9,7 @@ import {
   ArrowUpRight,
   BarChart3,
   Bot,
+  Download,
   Home,
   LayoutDashboard,
   Menu,
@@ -24,6 +25,7 @@ import { AIPanel } from "@/components/ai/ai-panel";
 import { useFinance } from "@/components/finance/finance-provider";
 import { OnboardingModal } from "@/components/finance/onboarding-modal";
 import { TransactionModal } from "@/components/finance/transaction-modal";
+import { usePwa } from "@/components/pwa/pwa-provider";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -74,6 +76,7 @@ export function AppShell({ children }: AppShellProps) {
   const [mobileNavOpen, setMobileNavOpen] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState("");
   const [togglingDemo, setTogglingDemo] = React.useState(false);
+  const { canInstallNative, promptInstall } = usePwa();
 
   React.useEffect(() => {
     setMobileNavOpen(false);
@@ -226,7 +229,7 @@ export function AppShell({ children }: AppShellProps) {
   );
 
   return (
-    <div className="flex h-screen overflow-hidden bg-background text-foreground">
+    <div className="flex h-[100dvh] overflow-hidden bg-background text-foreground">
       {/* Zone 1: Left Sidebar (Desktop lg+) */}
       <aside className="hidden w-60 shrink-0 border-r border-border lg:block">
         {sidebarBody}
@@ -239,8 +242,8 @@ export function AppShell({ children }: AppShellProps) {
             className="fixed inset-0 bg-black/45 backdrop-blur-md dark:bg-black/80"
             onClick={() => setMobileNavOpen(false)}
           />
-          <aside className="fixed inset-y-0 left-0 w-64 border-r border-border bg-card shadow-2xl dark:bg-neutral-950">
-            <div className="absolute right-3 top-4">
+          <aside className="fixed inset-y-0 left-0 w-64 border-r border-border bg-card pt-[env(safe-area-inset-top)] shadow-2xl dark:bg-neutral-950">
+            <div className="absolute right-3 top-4 mt-[env(safe-area-inset-top)]">
               <Button
                 variant="ghost"
                 size="icon"
@@ -259,7 +262,7 @@ export function AppShell({ children }: AppShellProps) {
       {/* Center Wrapper: Top Bar + Main Workspace + Right AI Panel */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Mobile Header (< lg) */}
-        <header className="flex h-14 shrink-0 items-center justify-between border-b border-border bg-background/90 px-4 backdrop-blur-xl lg:hidden">
+        <header className="flex min-h-14 shrink-0 items-center justify-between border-b border-border bg-background/90 px-4 pt-[env(safe-area-inset-top)] backdrop-blur-xl lg:hidden">
           <div className="flex items-center gap-2.5">
             <Button
               variant="ghost"
@@ -284,6 +287,16 @@ export function AppShell({ children }: AppShellProps) {
           </div>
 
           <div className="flex items-center gap-2">
+            {canInstallNative && (
+              <button
+                type="button"
+                onClick={() => void promptInstall()}
+                className="liquid-glass-pill flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-semibold text-foreground"
+              >
+                <Download className="h-3 w-3" />
+                <span>Install</span>
+              </button>
+            )}
             {isDemo && (
               <button
                 type="button"
@@ -336,6 +349,18 @@ export function AppShell({ children }: AppShellProps) {
             )}
 
             <ThemeToggle />
+
+            {canInstallNative && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 gap-1.5 px-3 text-xs"
+                onClick={() => void promptInstall()}
+              >
+                <Download className="h-3.5 w-3.5 text-highlight" />
+                <span>Install App</span>
+              </Button>
+            )}
 
             {pathname !== "/ai" && (
               <Button

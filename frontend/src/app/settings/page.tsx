@@ -6,6 +6,7 @@ import { Download, Lock, LogOut, RotateCcw, Sparkles } from "lucide-react";
 import { useTheme } from "next-themes";
 import { useFinance } from "@/components/finance/finance-provider";
 import { AppShell } from "@/components/layout/app-shell";
+import { InstallAppCard } from "@/components/pwa/install-app-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -275,6 +276,9 @@ export default function SettingsPage() {
           </Card>
 
           <div className="space-y-6 lg:col-span-5">
+            {/* Mobile App Installation (PWA) */}
+            <InstallAppCard />
+
             {/* AI Configuration */}
             <Card>
               <CardHeader>
