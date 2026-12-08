@@ -9,10 +9,8 @@ import {
   ArrowUpRight,
   BarChart3,
   Bot,
-  Home,
   LayoutDashboard,
   Menu,
-  Plus,
   Scale,
   Search,
   Settings,
@@ -24,6 +22,7 @@ import { AIPanel } from "@/components/ai/ai-panel";
 import { useFinance } from "@/components/finance/finance-provider";
 import { OnboardingModal } from "@/components/finance/onboarding-modal";
 import { TransactionModal } from "@/components/finance/transaction-modal";
+import { CurvedBottomNav } from "@/components/layout/curved-bottom-nav";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Badge } from "@/components/ui/badge";
 import { BrandLogo } from "@/components/ui/brand-logo";
@@ -413,92 +412,13 @@ export function AppShell({ children }: AppShellProps) {
         </div>
       </div>
 
-      {/* Mobile Floating Translucent Bottom Navigation (< lg) */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-3 z-30 px-4 pb-[env(safe-area-inset-bottom)] lg:hidden">
-        <nav
-          aria-label="Mobile bottom navigation"
-          className="liquid-glass-pill pointer-events-auto mx-auto grid h-16 max-w-md grid-cols-5 items-center rounded-2xl px-2"
-        >
-          <Link
-            href="/"
-            className={cn(
-              "flex flex-col items-center justify-center gap-1 text-[10px] font-medium transition-colors",
-              pathname === "/"
-                ? "text-foreground"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <Home
-              className={cn(
-                "h-4 w-4",
-                pathname === "/" ? "text-primary" : "",
-              )}
-            />
-            <span>Home</span>
-          </Link>
-
-          <Link
-            href="/analytics"
-            className={cn(
-              "flex flex-col items-center justify-center gap-1 text-[10px] font-medium transition-colors",
-              pathname.startsWith("/analytics") || pathname.startsWith("/reports")
-                ? "text-foreground"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <BarChart3
-              className={cn(
-                "h-4 w-4",
-                pathname.startsWith("/analytics") ? "text-primary" : "",
-              )}
-            />
-            <span>Analytics</span>
-          </Link>
-
-          <div className="flex items-center justify-center">
-            <button
-              type="button"
-              onClick={() => openTxModal("expense")}
-              aria-label="Add Transaction"
-              className="-mt-6 flex h-12 w-12 items-center justify-center rounded-2xl border border-primary/40 bg-primary text-primary-foreground shadow-xl transition-transform active:scale-95"
-            >
-              <Plus className="h-5 w-5 stroke-[2.5]" />
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setAiOpen(true)}
-            className={cn(
-              "flex flex-col items-center justify-center gap-1 text-[10px] font-medium transition-colors",
-              aiOpen
-                ? "text-foreground"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <Bot className={cn("h-4 w-4", aiOpen ? "text-primary" : "")} />
-            <span>AI Accountant</span>
-          </button>
-
-          <Link
-            href="/settings"
-            className={cn(
-              "flex flex-col items-center justify-center gap-1 text-[10px] font-medium transition-colors",
-              pathname.startsWith("/settings")
-                ? "text-foreground"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <User
-              className={cn(
-                "h-4 w-4",
-                pathname.startsWith("/settings") ? "text-primary" : "",
-              )}
-            />
-            <span>Profile</span>
-          </Link>
-        </nav>
-      </div>
+      {/* Mobile Curved-Notch Bottom Tab Bar (< lg) */}
+      <CurvedBottomNav
+        aiOpen={aiOpen}
+        txModalOpen={txModalOpen}
+        onOpenAi={() => setAiOpen(true)}
+        onAddTransaction={() => openTxModal("expense")}
+      />
 
       {/* Confirmation Toast */}
       {toastMessage && (
