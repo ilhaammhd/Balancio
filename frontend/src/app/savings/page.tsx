@@ -18,7 +18,7 @@ import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { api } from "@/lib/api";
 import type { SavingsContribution, SavingsGoal } from "@/lib/types";
-import { formatCurrency } from "@/lib/utils";
+import { formatCurrency, localIsoDate } from "@/lib/utils";
 
 export default function SavingsPage() {
   const { dashboard, dataVersion, notifyDataMutated } = useFinance();
@@ -37,7 +37,7 @@ export default function SavingsPage() {
   const [contribGoal, setContribGoal] = React.useState<SavingsGoal | null>(null);
   const [contribAmt, setContribAmt] = React.useState("");
   const [contribDate, setContribDate] = React.useState(() =>
-    new Date().toISOString().slice(0, 10),
+    localIsoDate(),
   );
   const [allocType, setAllocType] = React.useState<"reserve" | "external_transfer">(
     "reserve",

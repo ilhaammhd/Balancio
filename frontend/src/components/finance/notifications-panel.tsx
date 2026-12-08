@@ -167,9 +167,9 @@ export function NotificationsSheet({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 p-3 pt-14 backdrop-blur-[2px] sm:items-center sm:pt-3">
+    <div className="absolute inset-0 z-50 flex items-start justify-center bg-black/45 p-3 pt-14 backdrop-blur-[2px]">
       <div
-        className="fixed inset-0"
+        className="absolute inset-0"
         onClick={onClose}
         aria-hidden="true"
       />

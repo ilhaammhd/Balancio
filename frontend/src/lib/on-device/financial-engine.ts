@@ -52,7 +52,23 @@ function daysInMonth(year: number, month1Based: number): number {
   return new Date(year, month1Based, 0).getDate();
 }
 
-function makeIsoDate(year: number, month1Based: number, day: number): string {
+const MONTH_SHORT_NAMES = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
+/** Builds a YYYY-MM-DD string, clamping `day` into the valid range for that month. */
+export function makeIsoDate(year: number, month1Based: number, day: number): string {
   const clamped = Math.min(Math.max(1, day), daysInMonth(year, month1Based));
   return `${String(year).padStart(4, "0")}-${String(month1Based).padStart(2, "0")}-${String(clamped).padStart(2, "0")}`;
 }
@@ -73,58 +89,16 @@ function diffDaysIso(targetIso: string, baseIso: string): number {
 
 function formatDayShort(iso: string): string {
   const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
-  const months = [
-    "Jan",
-    "Feb",
-    "Mar",
-    "Apr",
-    "May",
-    "Jun",
-    "Jul",
-    "Aug",
-    "Sep",
-    "Oct",
-    "Nov",
-    "Dec",
-  ];
-  return `${String(d).padStart(2, "0")} ${months[(m - 1) % 12]} ${y}`;
+  return `${String(d).padStart(2, "0")} ${MONTH_SHORT_NAMES[(m - 1) % 12]} ${y}`;
 }
 
 function formatDayMonth(iso: string): string {
   const [, m, d] = iso.slice(0, 10).split("-").map(Number);
-  const months = [
-    "Jan",
-    "Feb",
-    "Mar",
-    "Apr",
-    "May",
-    "Jun",
-    "Jul",
-    "Aug",
-    "Sep",
-    "Oct",
-    "Nov",
-    "Dec",
-  ];
-  return `${String(d).padStart(2, "0")} ${months[(m - 1) % 12]}`;
+  return `${String(d).padStart(2, "0")} ${MONTH_SHORT_NAMES[(m - 1) % 12]}`;
 }
 
 function formatMonthLabel(year: number, month1Based: number): string {
-  const months = [
-    "Jan",
-    "Feb",
-    "Mar",
-    "Apr",
-    "May",
-    "Jun",
-    "Jul",
-    "Aug",
-    "Sep",
-    "Oct",
-    "Nov",
-    "Dec",
-  ];
-  return `${months[(month1Based - 1) % 12]} ${String(year).slice(-2)}`;
+  return `${MONTH_SHORT_NAMES[(month1Based - 1) % 12]} ${String(year).slice(-2)}`;
 }
 
 export function parsePeriodMonth(
@@ -350,8 +324,19 @@ export function calculateFinancialSnapshot(params: {
       ? Math.round(discretionaryRemaining / daysUntilPayday)
       : 0;
 
-  const todayDayNum = Number.parseInt(today.slice(8, 10), 10) || 1;
-  const daysElapsed = Math.max(1, Math.min(todayDayNum, daysInMonth(year, month)));
+  const todayPeriod = today.slice(0, 7);
+  const monthDays = daysInMonth(year, month);
+  let daysElapsed: number;
+  if (periodMonth < todayPeriod) {
+    // Past month: the full month has elapsed
+    daysElapsed = monthDays;
+  } else if (periodMonth > todayPeriod) {
+    // Future month: nothing elapsed yet; avoid divide-by-zero
+    daysElapsed = 1;
+  } else {
+    const todayDayNum = Number.parseInt(today.slice(8, 10), 10) || 1;
+    daysElapsed = Math.max(1, Math.min(todayDayNum, monthDays));
+  }
   const avgDailyBurn =
     monthlyExpenses > 0 ? Math.round(monthlyExpenses / daysElapsed) : 0;
   const willLastUntilPayday =
@@ -374,15 +359,17 @@ export function calculateFinancialSnapshot(params: {
   let monthlyBudgetLimitTotal = 0;
   let monthlyBudgetSpentTotal = 0;
 
+  // Pre-build a case-insensitive category -> spent map (merges e.g. "food" + "Food")
+  const categoryTotalsLower = new Map<string, number>();
+  for (const [ck, cv] of categoryTotals) {
+    const lk = ck.toLowerCase();
+    categoryTotalsLower.set(lk, (categoryTotalsLower.get(lk) || 0) + cv);
+  }
+
   for (const b of budgets) {
     if (b.period_month.slice(0, 7) !== periodMonth) continue;
     const limitAmt = Math.max(0, toCents(b.limit_amount));
-    let spentAmt = 0;
-    for (const [ck, cv] of categoryTotals.entries()) {
-      if (ck.toLowerCase() === b.category_name.trim().toLowerCase()) {
-        spentAmt += cv;
-      }
-    }
+    const spentAmt = categoryTotalsLower.get(b.category_name.trim().toLowerCase()) || 0;
     const remainingAmt = limitAmt - spentAmt;
     const utilNum =
       limitAmt > 0 ? (spentAmt / limitAmt) * 100 : spentAmt > 0 ? 100 : 0;
@@ -781,12 +768,15 @@ export function generateSpendingAndInvestmentPlan(params: {
   }
 
   const candidateCats: string[] = [];
+  const candidateLower = new Set<string>();
   for (const cname of [
     ...fixedByCat.keys(),
     ...histCatTotals.keys(),
     ...curCatTotals.keys(),
   ]) {
-    if (!candidateCats.some((x) => x.toLowerCase() === cname.toLowerCase())) {
+    const lk = cname.toLowerCase();
+    if (!candidateLower.has(lk)) {
+      candidateLower.add(lk);
       candidateCats.push(cname);
     }
   }

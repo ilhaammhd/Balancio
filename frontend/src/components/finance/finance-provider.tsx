@@ -55,31 +55,37 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const [onboardingOpen, setOnboardingOpen] = React.useState<boolean>(false);
   const [toastMessage, setToastMessage] = React.useState<string | null>(null);
 
+  // Read the latest pathname via a ref so navigation callbacks keep a stable
+  // identity across route changes (avoids re-rendering every consumer).
+  const pathnameRef = React.useRef(pathname);
+  pathnameRef.current = pathname;
+
   const setAiOpen = React.useCallback(
     (open: boolean) => {
-      if (open) {
-        setAiOpenState(false);
-        if (!pathname.startsWith("/ai")) {
-          router.push("/ai");
-        }
-      } else {
-        setAiOpenState(false);
+      setAiOpenState(false);
+      if (open && !pathnameRef.current.startsWith("/ai")) {
+        router.push("/ai");
       }
     },
-    [pathname, router],
+    [router],
   );
 
+  // Monotonic request id so a slow, stale response never overwrites a newer one.
+  const requestIdRef = React.useRef(0);
+
   const refreshDashboard = React.useCallback(async () => {
+    const reqId = ++requestIdRef.current;
     try {
       setError(null);
       const data = await api.getDashboard(activeMonth);
-      setDashboard(data);
+      if (reqId === requestIdRef.current) setDashboard(data);
     } catch (err) {
+      if (reqId !== requestIdRef.current) return;
       setError(
         err instanceof Error ? err.message : "Failed to load financial data.",
       );
     } finally {
-      setLoading(false);
+      if (reqId === requestIdRef.current) setLoading(false);
     }
   }, [activeMonth]);
 
@@ -95,11 +101,11 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     (prompt: string) => {
       setPendingPrompt(prompt);
       setAiOpenState(false);
-      if (!pathname.startsWith("/ai")) {
+      if (!pathnameRef.current.startsWith("/ai")) {
         router.push("/ai");
       }
     },
-    [pathname, router],
+    [router],
   );
 
   const clearPendingPrompt = React.useCallback(() => {
@@ -124,34 +130,54 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     return () => clearTimeout(timer);
   }, [toastMessage]);
 
+  const value = React.useMemo<FinanceContextValue>(
+    () => ({
+      dashboard,
+      loading,
+      error,
+      activeMonth,
+      setActiveMonth,
+      refreshDashboard,
+      dataVersion,
+      notifyDataMutated,
+      aiOpen: aiOpenState,
+      setAiOpen,
+      pendingPrompt,
+      clearPendingPrompt,
+      askAccountant,
+      txModalOpen,
+      setTxModalOpen,
+      txDefaultType,
+      openTxModal,
+      onboardingOpen,
+      setOnboardingOpen,
+      toastMessage,
+      showToast,
+    }),
+    [
+      dashboard,
+      loading,
+      error,
+      activeMonth,
+      refreshDashboard,
+      dataVersion,
+      notifyDataMutated,
+      aiOpenState,
+      setAiOpen,
+      pendingPrompt,
+      clearPendingPrompt,
+      askAccountant,
+      txModalOpen,
+      txDefaultType,
+      openTxModal,
+      onboardingOpen,
+      toastMessage,
+      showToast,
+    ],
+  );
+
   return (
-    <FinanceContext.Provider
-      value={{
-        dashboard,
-        loading,
-        error,
-        activeMonth,
-        setActiveMonth,
-        refreshDashboard,
-        dataVersion,
-        notifyDataMutated,
-        aiOpen: aiOpenState,
-        setAiOpen,
-        pendingPrompt,
-        clearPendingPrompt,
-        askAccountant,
-        txModalOpen,
-        setTxModalOpen,
-        txDefaultType,
-        openTxModal,
-        onboardingOpen,
-        setOnboardingOpen,
-        toastMessage,
-        showToast,
-      }}
-    >
-      {children}
-    </FinanceContext.Provider>
+    <FinanceContext.Provider value={value}>{children}</FinanceContext.Provider>
   );
 }
 

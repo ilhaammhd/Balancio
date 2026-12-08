@@ -17,7 +17,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import type { IncomeRecord, Transaction } from "@/lib/types";
-import { formatCurrency } from "@/lib/utils";
+import { formatCurrency, localIsoDate } from "@/lib/utils";
 
 export default function IncomePage() {
   const {
@@ -36,7 +36,7 @@ export default function IncomePage() {
   const [sourceName, setSourceName] = React.useState("Monthly Salary");
   const [amount, setAmount] = React.useState("");
   const [receivedDate, setReceivedDate] = React.useState(() =>
-    new Date().toISOString().slice(0, 10),
+    localIsoDate(),
   );
   const [notes, setNotes] = React.useState("");
 

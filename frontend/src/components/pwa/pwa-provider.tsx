@@ -1,6 +1,8 @@
 "use client";
 
 import * as React from "react";
+import { useRouter } from "next/navigation";
+import { useTheme } from "next-themes";
 
 interface BeforeInstallPromptEvent extends Event {
   readonly platforms: string[];
@@ -30,46 +32,60 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
     React.useState<BeforeInstallPromptEvent | null>(null);
   const [isStandalone, setIsStandalone] = React.useState(false);
   const [isIos, setIsIos] = React.useState(false);
+  const router = useRouter();
+  const routerRef = React.useRef(router);
+  routerRef.current = router;
+  const { resolvedTheme } = useTheme();
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;
 
-    // Register service worker for offline shell (only on http/https origins)
-    if (
-      "serviceWorker" in navigator &&
-      (window.location.protocol === "https:" ||
-        window.location.protocol === "http:")
-    ) {
-      navigator.serviceWorker
-        .register("/sw.js", { scope: "/" })
-        .catch(() => undefined);
+    const win = window as Window & { Capacitor?: { isNativePlatform?: () => boolean } };
+    const isNative = Boolean(win.Capacitor?.isNativePlatform?.());
+
+    if ("serviceWorker" in navigator) {
+      if (isNative) {
+        // The APK already ships its assets locally. A service worker inside the
+        // WebView would keep serving stale cached chunks after an app update.
+        void navigator.serviceWorker
+          .getRegistrations()
+          .then((regs) => regs.forEach((r) => void r.unregister()))
+          .catch(() => undefined);
+        if ("caches" in window) {
+          void caches
+            .keys()
+            .then((keys) => keys.forEach((k) => void caches.delete(k)))
+            .catch(() => undefined);
+        }
+      } else if (
+        window.location.protocol === "https:" ||
+        window.location.protocol === "http:"
+      ) {
+        navigator.serviceWorker
+          .register("/sw.js", { scope: "/" })
+          .catch(() => undefined);
+      }
     }
 
-    // Configure native Android StatusBar & Hardware Back Button when running inside Capacitor APK
-    const win = window as Window & { Capacitor?: { isNativePlatform?: () => boolean } };
-    let removeBackListener: (() => void) | undefined;
-    if (win.Capacitor?.isNativePlatform?.()) {
-      void import("@capacitor/status-bar")
-        .then(async ({ StatusBar, Style }) => {
-          await StatusBar.setBackgroundColor({ color: "#F6F7F4" }).catch(() => undefined);
-          await StatusBar.setStyle({ style: Style.Light }).catch(() => undefined);
-        })
-        .catch(() => undefined);
-
+    // Native Android hardware back button (Capacitor APK only).
+    let cancelled = false;
+    let backHandle: { remove: () => Promise<void> } | undefined;
+    if (isNative) {
       void import("@capacitor/app")
         .then(async ({ App }) => {
           const handle = await App.addListener("backButton", ({ canGoBack }) => {
-            if (window.location.pathname !== "/" && canGoBack) {
-              window.history.back();
-            } else if (window.location.pathname !== "/") {
-              window.location.href = "/";
-            } else {
+            if (window.location.pathname === "/") {
               void App.exitApp();
+            } else if (canGoBack) {
+              window.history.back();
+            } else {
+              routerRef.current.replace("/");
             }
           });
-          removeBackListener = () => {
-            void handle.remove();
-          };
+          // If the effect was cleaned up before the import resolved, drop it
+          // immediately so listeners never stack up.
+          if (cancelled) void handle.remove();
+          else backHandle = handle;
         })
         .catch(() => undefined);
     }
@@ -105,12 +121,32 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener("appinstalled", handleAppInstalled);
 
     return () => {
-      removeBackListener?.();
+      cancelled = true;
+      void backHandle?.remove();
       mediaQuery.removeEventListener("change", checkStandalone);
       window.removeEventListener("beforeinstallprompt", handleBeforeInstall);
       window.removeEventListener("appinstalled", handleAppInstalled);
     };
   }, []);
+
+  // Keep the native Android status bar in sync with the active app theme.
+  React.useEffect(() => {
+    if (typeof window === "undefined" || !resolvedTheme) return;
+    const win = window as Window & { Capacitor?: { isNativePlatform?: () => boolean } };
+    if (!win.Capacitor?.isNativePlatform?.()) return;
+    const isDark = resolvedTheme === "dark";
+    void import("@capacitor/status-bar")
+      .then(async ({ StatusBar, Style }) => {
+        await StatusBar.setBackgroundColor({
+          color: isDark ? "#080808" : "#F6F7F4",
+        }).catch(() => undefined);
+        // Style.Dark = light icons (for dark backgrounds); Style.Light = dark icons.
+        await StatusBar.setStyle({
+          style: isDark ? Style.Dark : Style.Light,
+        }).catch(() => undefined);
+      })
+      .catch(() => undefined);
+  }, [resolvedTheme]);
 
   const promptInstall = React.useCallback(async () => {
     if (!deferredPrompt) return false;

@@ -17,7 +17,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import type { Commitment, Transaction } from "@/lib/types";
-import { formatCurrency } from "@/lib/utils";
+import { formatCurrency, localIsoDate } from "@/lib/utils";
 
 export default function ExpensesPage() {
   const {
@@ -38,7 +38,7 @@ export default function ExpensesPage() {
   const [billTitle, setBillTitle] = React.useState("");
   const [billAmt, setBillAmt] = React.useState("");
   const [billDueDate, setBillDueDate] = React.useState(() =>
-    new Date().toISOString().slice(0, 10),
+    localIsoDate(),
   );
   const [billFrequency, setBillFrequency] = React.useState("monthly");
 

@@ -47,7 +47,12 @@ export function AIPanel({
   const [sending, setSending] = React.useState(false);
   const [confirmingId, setConfirmingId] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
+  const [ready, setReady] = React.useState(false);
   const scrollRef = React.useRef<HTMLDivElement>(null);
+  // Refs give synchronous guards (no double-send on fast taps) and let the
+  // send callback stay stable while always using the latest conversation.
+  const sendingRef = React.useRef(false);
+  const conversationIdRef = React.useRef<string | undefined>(undefined);
 
   React.useEffect(() => {
     let active = true;
@@ -59,13 +64,18 @@ export function AIPanel({
         ]);
         if (!active) return;
         setStatus(st);
-        if (convs.length > 0) {
-          setConversationId(convs[0].id);
-          const msgs = await api.listMessages(convs[0].id);
+        // Don't clobber a conversation that started while we were loading.
+        if (convs.length > 0 && !conversationIdRef.current) {
+          const latestId = convs[0].id;
+          conversationIdRef.current = latestId;
+          setConversationId(latestId);
+          const msgs = await api.listMessages(latestId);
           if (active) setMessages(msgs);
         }
       } catch {
         // handled gracefully in UI
+      } finally {
+        if (active) setReady(true);
       }
     }
     void init();
@@ -83,7 +93,8 @@ export function AIPanel({
   const sendMessage = React.useCallback(
     async (text: string) => {
       const trimmed = text.trim();
-      if (!trimmed || sending) return;
+      if (!trimmed || sendingRef.current) return;
+      sendingRef.current = true;
       setSending(true);
       setError(null);
       setInput("");
@@ -91,9 +102,10 @@ export function AIPanel({
       try {
         const res = await api.sendAiChat({
           message: trimmed,
-          conversation_id: conversationId,
+          conversation_id: conversationIdRef.current,
           active_month: activeMonth,
         });
+        conversationIdRef.current = res.conversation_id;
         setConversationId(res.conversation_id);
         setMessages((prev) => [...prev, res.user_message, res.assistant_message]);
         if (res.data_mutated) {
@@ -104,19 +116,21 @@ export function AIPanel({
           err instanceof Error ? err.message : "Failed to reach AI Accountant.",
         );
       } finally {
+        sendingRef.current = false;
         setSending(false);
       }
     },
-    [activeMonth, conversationId, notifyDataMutated, sending],
+    [activeMonth, notifyDataMutated],
   );
 
+  // Send a prompt queued from another screen only after history has loaded,
+  // so it lands in the right conversation and is never silently dropped.
   React.useEffect(() => {
-    if (pendingPrompt) {
-      const p = pendingPrompt;
-      clearPendingPrompt();
-      void sendMessage(p);
-    }
-  }, [pendingPrompt, clearPendingPrompt, sendMessage]);
+    if (!ready || !pendingPrompt || sendingRef.current) return;
+    const p = pendingPrompt;
+    clearPendingPrompt();
+    void sendMessage(p);
+  }, [ready, pendingPrompt, clearPendingPrompt, sendMessage, sending]);
 
   async function handleConfirm(
     messageId: string,

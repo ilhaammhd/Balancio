@@ -3,6 +3,7 @@ import {
   calculateFinancialSnapshot,
   fromCents,
   generateSpendingAndInvestmentPlan,
+  makeIsoDate,
   parsePeriodMonth,
   toCents,
   todayIsoDate,
@@ -112,35 +113,24 @@ function createInitialVault(): OnDeviceVault {
 }
 
 let memoryVault: OnDeviceVault | null = null;
-let idbHydrated = false;
+let hydrationPromise: Promise<void> | null = null;
+let dbPromise: Promise<IDBDatabase | null> | null = null;
+let flushScheduled = false;
+let dirty = false;
+let lifecycleListenersRegistered = false;
 
-function mirrorToIndexedDb(serialized: string): void {
-  if (typeof window === "undefined" || !("indexedDB" in window)) return;
-  try {
-    const req = window.indexedDB.open(IDB_NAME, 1);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(IDB_STORE)) {
-        db.createObjectStore(IDB_STORE);
-      }
-    };
-    req.onsuccess = () => {
-      const db = req.result;
-      const tx = db.transaction(IDB_STORE, "readwrite");
-      tx.objectStore(IDB_STORE).put(serialized, STORAGE_KEY);
-    };
-  } catch {
-    // Ignore IndexedDB quota/privacy restrictions
-  }
+function hasIndexedDb(): boolean {
+  return typeof window !== "undefined" && "indexedDB" in window;
 }
 
-export async function hydrateVaultFromIndexedDb(): Promise<void> {
-  if (idbHydrated || typeof window === "undefined") return;
-  idbHydrated = true;
-  if (window.localStorage.getItem(STORAGE_KEY)) return;
-  if (!("indexedDB" in window)) return;
-
-  await new Promise<void>((resolve) => {
+/** Single shared IndexedDB connection for reads and writes. Resolves null if unavailable. */
+function getDb(): Promise<IDBDatabase | null> {
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise<IDBDatabase | null>((resolve) => {
+    if (!hasIndexedDb()) {
+      resolve(null);
+      return;
+    }
     try {
       const req = window.indexedDB.open(IDB_NAME, 1);
       req.onupgradeneeded = () => {
@@ -151,27 +141,104 @@ export async function hydrateVaultFromIndexedDb(): Promise<void> {
       };
       req.onsuccess = () => {
         const db = req.result;
-        const tx = db.transaction(IDB_STORE, "readonly");
-        const getReq = tx.objectStore(IDB_STORE).get(STORAGE_KEY);
-        getReq.onsuccess = () => {
-          if (typeof getReq.result === "string" && getReq.result) {
-            try {
-              const parsed = JSON.parse(getReq.result) as OnDeviceVault;
-              memoryVault = parsed;
-              window.localStorage.setItem(STORAGE_KEY, getReq.result);
-            } catch {
-              // ignore corrupt snapshot
-            }
-          }
-          resolve();
+        db.onversionchange = () => {
+          db.close();
+          dbPromise = null;
         };
-        getReq.onerror = () => resolve();
+        db.onclose = () => {
+          dbPromise = null;
+        };
+        resolve(db);
       };
-      req.onerror = () => resolve();
+      req.onerror = () => resolve(null);
+      req.onblocked = () => resolve(null);
     } catch {
-      resolve();
+      resolve(null);
     }
   });
+  return dbPromise;
+}
+
+function mirrorToIndexedDb(serialized: string): void {
+  if (!hasIndexedDb()) return;
+  void getDb().then((db) => {
+    if (!db) return;
+    try {
+      const tx = db.transaction(IDB_STORE, "readwrite");
+      tx.objectStore(IDB_STORE).put(serialized, STORAGE_KEY);
+    } catch {
+      // Ignore IndexedDB quota/privacy restrictions or closed connection
+      dbPromise = null;
+    }
+  });
+}
+
+function readFromIndexedDb(): Promise<string | null> {
+  return getDb().then(
+    (db) =>
+      new Promise<string | null>((resolve) => {
+        if (!db) {
+          resolve(null);
+          return;
+        }
+        try {
+          const tx = db.transaction(IDB_STORE, "readonly");
+          const getReq = tx.objectStore(IDB_STORE).get(STORAGE_KEY);
+          getReq.onsuccess = () => {
+            resolve(
+              typeof getReq.result === "string" && getReq.result
+                ? getReq.result
+                : null,
+            );
+          };
+          getReq.onerror = () => resolve(null);
+        } catch {
+          resolve(null);
+        }
+      }),
+  );
+}
+
+/**
+ * Hydrates the in-memory vault from IndexedDB when localStorage is empty.
+ * Memoized: all concurrent callers await the same hydration, so nobody can
+ * create (and mirror) an empty vault over the good IndexedDB copy.
+ */
+export function hydrateVaultFromIndexedDb(): Promise<void> {
+  if (typeof window === "undefined") return Promise.resolve();
+  if (hydrationPromise) return hydrationPromise;
+  hydrationPromise = (async () => {
+    registerLifecycleFlush();
+    if (memoryVault) return;
+    let hasValidLocal = false;
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as OnDeviceVault;
+        hasValidLocal = Boolean(parsed && typeof parsed === "object" && parsed.profile);
+      }
+    } catch {
+      hasValidLocal = false;
+    }
+    if (hasValidLocal || !hasIndexedDb()) return;
+
+    const stored = await readFromIndexedDb();
+    if (!stored || memoryVault) return;
+    try {
+      const parsed = JSON.parse(stored) as OnDeviceVault;
+      if (parsed && typeof parsed === "object" && parsed.profile) {
+        memoryVault = parsed;
+        try {
+          window.localStorage.setItem(STORAGE_KEY, stored);
+        } catch {
+          // localStorage full; IDB remains the source of truth
+        }
+      }
+    } catch {
+      // ignore corrupt snapshot
+    }
+  })();
+  return hydrationPromise;
 }
 
 export function loadVault(): OnDeviceVault {
@@ -179,44 +246,90 @@ export function loadVault(): OnDeviceVault {
   if (typeof window === "undefined") {
     return createInitialVault();
   }
+  let raw: string | null = null;
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (raw) {
+    raw = window.localStorage.getItem(STORAGE_KEY);
+  } catch {
+    raw = null;
+  }
+  if (raw) {
+    try {
       const parsed = JSON.parse(raw) as OnDeviceVault;
-      if (parsed && parsed.profile) {
+      if (parsed && typeof parsed === "object" && parsed.profile) {
         memoryVault = parsed;
         return parsed;
       }
+    } catch {
+      // corrupt local copy — fall through without persisting
     }
-  } catch {
-    // fallback to fresh vault
+    // Raw exists but is corrupt: keep a fresh vault in memory only so we never
+    // overwrite the (possibly good) IndexedDB mirror with empty data.
+    const memOnly = createInitialVault();
+    memoryVault = memOnly;
+    return memOnly;
   }
+  // Genuine first launch (nothing stored at all) — safe to persist.
   const fresh = createInitialVault();
   saveVault(fresh);
   return fresh;
 }
 
-export function saveVault(vault: OnDeviceVault): void {
-  memoryVault = vault;
+function writeThrough(vault: OnDeviceVault): void {
   if (typeof window === "undefined") return;
   const serialized = JSON.stringify(vault);
   try {
     window.localStorage.setItem(STORAGE_KEY, serialized);
   } catch {
-    // ignore storage error
+    // Quota exceeded: drop the stale local copy so the next launch hydrates
+    // from IndexedDB instead of an outdated snapshot.
+    try {
+      window.localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // ignore
+    }
   }
   mirrorToIndexedDb(serialized);
 }
 
+/** Synchronously persists any pending vault changes. */
+export function flushVault(): void {
+  flushScheduled = false;
+  if (!dirty || !memoryVault) return;
+  dirty = false;
+  writeThrough(memoryVault);
+}
+
+function registerLifecycleFlush(): void {
+  if (lifecycleListenersRegistered || typeof window === "undefined") return;
+  if (typeof document === "undefined") return;
+  lifecycleListenersRegistered = true;
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flushVault();
+  });
+  window.addEventListener("pagehide", () => flushVault());
+}
+
+/**
+ * Updates the in-memory vault immediately and coalesces persistence into a
+ * single flush per microtask tick (one stringify + localStorage + IDB put).
+ */
+export function saveVault(vault: OnDeviceVault): void {
+  memoryVault = vault;
+  if (typeof window === "undefined") return;
+  registerLifecycleFlush();
+  dirty = true;
+  if (flushScheduled) return;
+  flushScheduled = true;
+  queueMicrotask(flushVault);
+}
+
 function nextOccurrenceForDay(day: number, refIso: string): string {
   const [y, m] = refIso.slice(0, 10).split("-").map(Number);
-  const maxCur = new Date(y, m, 0).getDate();
-  const cand = `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(Math.min(Math.max(1, day), maxCur)).padStart(2, "0")}`;
+  const cand = makeIsoDate(y, m, day);
   if (cand >= refIso) return cand;
   const ny = m === 12 ? y + 1 : y;
   const nm = m === 12 ? 1 : m + 1;
-  const maxNext = new Date(ny, nm, 0).getDate();
-  return `${String(ny).padStart(4, "0")}-${String(nm).padStart(2, "0")}-${String(Math.min(Math.max(1, day), maxNext)).padStart(2, "0")}`;
+  return makeIsoDate(ny, nm, day);
 }
 
 function activeProfileView(vault: OnDeviceVault): Profile {
@@ -434,6 +547,134 @@ function computeGoalProgressPct(currentStr: string, targetStr: string): string {
   return Math.min(100, (cur / tgt) * 100).toFixed(2);
 }
 
+/** Resolves a user-entered category name to a canonical name + id (case-insensitive). */
+function resolveCategory(
+  vault: OnDeviceVault,
+  rawName: string | null | undefined,
+): { category_id: string | null; category_name: string } {
+  const catName = (rawName || "Other").trim() || "Other";
+  const lower = catName.toLowerCase();
+  const matchCat = vault.categories.find((c) => c.name.toLowerCase() === lower);
+  return {
+    category_id: matchCat?.id ?? null,
+    category_name: matchCat?.name ?? catName,
+  };
+}
+
+/** Builds the active-mode (demo vs real) snapshot directly from the vault. */
+function buildActiveSnapshot(vault: OnDeviceVault, month?: string) {
+  const isDemo = vault.profile.demo_mode_enabled;
+  const profile = activeProfileView(vault);
+  const txs = vault.transactions.filter((x) => x.is_demo === isDemo);
+  const commitments = vault.commitments.filter((x) => x.is_demo === isDemo);
+  const budgets = vault.budgets.filter((x) => x.is_demo === isDemo);
+  const goals = vault.savings_goals
+    .filter((x) => x.is_demo === isDemo)
+    .map((g) => ({
+      ...g,
+      progress_pct: computeGoalProgressPct(g.current_amount, g.target_amount),
+    }));
+  const contribs = vault.savings_contributions.filter((x) => x.is_demo === isDemo);
+  const snapshot = calculateFinancialSnapshot({
+    profile,
+    transactions: txs,
+    commitments,
+    budgets,
+    savingsGoals: goals,
+    savingsContributions: contribs,
+    periodMonthStr: month,
+  });
+  return { profile, txs, commitments, budgets, goals, contribs, snapshot };
+}
+
+function buildDashboard(vault: OnDeviceVault, month: string | undefined, aiConfigured: boolean) {
+  const built = buildActiveSnapshot(vault, month);
+  const { profile, txs, commitments, goals, snapshot } = built;
+
+  const recentTransactions = [...txs]
+    .sort((a, b) => {
+      if (b.occurred_on !== a.occurred_on) {
+        return b.occurred_on.localeCompare(a.occurred_on);
+      }
+      return b.created_at.localeCompare(a.created_at);
+    })
+    .slice(0, 8)
+    .map((t) => ({ ...t }));
+
+  const upcomingCommitments = commitments
+    .filter((c) => c.status === "upcoming")
+    .sort((a, b) => a.next_due_date.localeCompare(b.next_due_date))
+    .map((c) => ({ ...c }));
+
+  const hasRealRecords =
+    vault.profile.onboarding_completed ||
+    vault.transactions.some((x) => !x.is_demo) ||
+    toCents(vault.profile.starting_balance) !== 0;
+
+  const dash: DashboardData = {
+    profile,
+    snapshot,
+    recent_transactions: recentTransactions,
+    upcoming_commitments: upcomingCommitments,
+    savings_goals: goals,
+    has_real_records: hasRealRecords,
+    ai_configured: aiConfigured,
+  };
+  return { dash, built };
+}
+
+const BACKUP_ARRAY_KEYS = [
+  "categories",
+  "transactions",
+  "income_records",
+  "budgets",
+  "commitments",
+  "savings_goals",
+  "savings_contributions",
+  "ai_conversations",
+  "ai_messages",
+] as const;
+
+function validateBackup(parsed: unknown): OnDeviceVault {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Invalid Balancio backup file: expected a JSON object.");
+  }
+  const obj = parsed as Record<string, unknown>;
+  if (!obj.profile || typeof obj.profile !== "object" || Array.isArray(obj.profile)) {
+    throw new Error("Invalid Balancio backup file: missing profile.");
+  }
+  for (const key of BACKUP_ARRAY_KEYS) {
+    if (obj[key] === undefined || obj[key] === null) {
+      obj[key] = [];
+    } else if (!Array.isArray(obj[key])) {
+      throw new Error(`Invalid Balancio backup file: "${key}" must be a list.`);
+    }
+  }
+  const txs = obj.transactions as unknown[];
+  txs.forEach((raw, idx) => {
+    const t = raw as Partial<Transaction> | null;
+    const label = `Invalid Balancio backup file: transaction #${idx + 1}`;
+    if (!t || typeof t !== "object") throw new Error(`${label} is not an object.`);
+    if (typeof t.id !== "string" || !t.id) throw new Error(`${label} has no id.`);
+    if (typeof t.occurred_on !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(t.occurred_on)) {
+      throw new Error(`${label} has an invalid date (expected YYYY-MM-DD).`);
+    }
+    const amtNum =
+      typeof t.amount === "number"
+        ? t.amount
+        : typeof t.amount === "string" && t.amount.trim() !== ""
+          ? Number(t.amount)
+          : Number.NaN;
+    if (!Number.isFinite(amtNum)) throw new Error(`${label} has an invalid amount.`);
+    if (t.type !== "income" && t.type !== "expense" && t.type !== "deduction") {
+      throw new Error(`${label} has an invalid type.`);
+    }
+  });
+  if (typeof obj.version !== "number") obj.version = 1;
+  if (typeof obj.demo_starting_balance !== "string") obj.demo_starting_balance = "24500.00";
+  return obj as unknown as OnDeviceVault;
+}
+
 export const onDeviceDb = {
   getProfile(): Profile {
     const vault = loadVault();
@@ -599,7 +840,7 @@ export const onDeviceDb = {
     };
     vault.categories.push(created);
     saveVault(vault);
-    return created;
+    return { ...created };
   },
 
   listTransactions(params?: {
@@ -664,18 +905,15 @@ export const onDeviceDb = {
     const vault = loadVault();
     const isDemo = vault.profile.demo_mode_enabled;
     const p = activeProfileView(vault);
-    const catName = (payload.category_name || "Other").trim() || "Other";
-    const matchCat = vault.categories.find(
-      (c) => c.name.toLowerCase() === catName.toLowerCase(),
-    );
+    const cat = resolveCategory(vault, payload.category_name);
 
     const tx: Transaction = {
       id: uid(),
       type: payload.type,
       amount: fromCents(Math.max(0, toCents(payload.amount))),
       currency_code: p.currency_code,
-      category_id: matchCat?.id ?? null,
-      category_name: matchCat?.name ?? catName,
+      category_id: cat.category_id,
+      category_name: cat.category_name,
       occurred_on: (payload.occurred_on || todayIsoDate()).slice(0, 10),
       merchant: payload.merchant?.trim() || null,
       notes: payload.notes?.trim() || null,
@@ -686,7 +924,7 @@ export const onDeviceDb = {
     vault.transactions.push(tx);
     if (!isDemo) vault.profile.onboarding_completed = true;
     saveVault(vault);
-    return tx;
+    return { ...tx };
   },
 
   updateTransaction(
@@ -706,8 +944,11 @@ export const onDeviceDb = {
     if (payload.type) tx.type = payload.type;
     if (payload.amount !== undefined)
       tx.amount = fromCents(Math.max(0, toCents(payload.amount)));
-    if (payload.category_name !== undefined)
-      tx.category_name = payload.category_name.trim() || "Other";
+    if (payload.category_name !== undefined) {
+      const cat = resolveCategory(vault, payload.category_name);
+      tx.category_name = cat.category_name;
+      tx.category_id = cat.category_id;
+    }
     if (payload.occurred_on !== undefined)
       tx.occurred_on = payload.occurred_on.slice(0, 10);
     if (payload.merchant !== undefined)
@@ -742,6 +983,9 @@ export const onDeviceDb = {
     );
     vault.income_records = vault.income_records.map((ir) =>
       ir.transaction_id === id ? { ...ir, transaction_id: null } : ir,
+    );
+    vault.commitments = vault.commitments.map((c) =>
+      c.last_transaction_id === id ? { ...c, last_transaction_id: null } : c,
     );
     vault.transactions = vault.transactions.filter((t) => t.id !== id);
     saveVault(vault);
@@ -798,7 +1042,7 @@ export const onDeviceDb = {
     };
     vault.income_records.push(rec);
     saveVault(vault);
-    return rec;
+    return { ...rec };
   },
 
   listCommitments(): Commitment[] {
@@ -840,7 +1084,7 @@ export const onDeviceDb = {
     };
     vault.commitments.push(created);
     saveVault(vault);
-    return created;
+    return { ...created };
   },
 
   payCommitment(id: string, recordExpenseTransaction = true): Commitment {
@@ -933,7 +1177,7 @@ export const onDeviceDb = {
     };
     vault.budgets.push(created);
     saveVault(vault);
-    return created;
+    return { ...created };
   },
 
   deleteBudget(id: string): void {
@@ -943,28 +1187,15 @@ export const onDeviceDb = {
   },
 
   getBudgetStatuses(month?: string): BudgetStatusItem[] {
-    const dash = this.getDashboard(month);
-    return dash.snapshot.budget_statuses;
+    return buildActiveSnapshot(loadVault(), month).snapshot.budget_statuses;
   },
 
   getBudgetRecommendations(month?: string): SmartFinancialPlan {
     const vault = loadVault();
-    const isDemo = vault.profile.demo_mode_enabled;
-    const profile = activeProfileView(vault);
-    const txs = vault.transactions.filter((x) => x.is_demo === isDemo);
-    const commitments = vault.commitments.filter((x) => x.is_demo === isDemo);
-    const budgets = vault.budgets.filter((x) => x.is_demo === isDemo);
-    const goals = vault.savings_goals.filter((x) => x.is_demo === isDemo);
-    const contribs = vault.savings_contributions.filter((x) => x.is_demo === isDemo);
-    const snapshot = calculateFinancialSnapshot({
-      profile,
-      transactions: txs,
-      commitments,
-      budgets,
-      savingsGoals: goals,
-      savingsContributions: contribs,
-      periodMonthStr: month,
-    });
+    const { profile, txs, commitments, budgets, snapshot } = buildActiveSnapshot(
+      vault,
+      month,
+    );
     return generateSpendingAndInvestmentPlan({
       profile,
       snapshot,
@@ -1047,7 +1278,7 @@ export const onDeviceDb = {
       notes: payload.notes?.trim() || null,
       is_demo: isDemo,
     };
-    vault.savings_goals.push(goal);
+    vault.savings_goals.push({ ...goal });
     if (toCents(curStr) > 0) {
       vault.savings_contributions.push({
         id: uid(),
@@ -1122,61 +1353,27 @@ export const onDeviceDb = {
     };
     vault.savings_contributions.push(contrib);
     saveVault(vault);
-    return contrib;
+    return { ...contrib };
   },
 
   getDashboard(month?: string, aiConfigured = false): DashboardData {
-    const vault = loadVault();
-    const isDemo = vault.profile.demo_mode_enabled;
-    const profile = activeProfileView(vault);
-    const txs = vault.transactions.filter((x) => x.is_demo === isDemo);
-    const commitments = vault.commitments.filter((x) => x.is_demo === isDemo);
-    const budgets = vault.budgets.filter((x) => x.is_demo === isDemo);
-    const goals = vault.savings_goals
-      .filter((x) => x.is_demo === isDemo)
-      .map((g) => ({
-        ...g,
-        progress_pct: computeGoalProgressPct(g.current_amount, g.target_amount),
-      }));
-    const contribs = vault.savings_contributions.filter((x) => x.is_demo === isDemo);
+    return buildDashboard(loadVault(), month, aiConfigured).dash;
+  },
 
-    const snapshot = calculateFinancialSnapshot({
-      profile,
-      transactions: txs,
-      commitments,
-      budgets,
-      savingsGoals: goals,
-      savingsContributions: contribs,
-      periodMonthStr: month,
+  /** Dashboard + spend/invest plan from a single snapshot computation. */
+  getDashboardWithPlan(
+    month?: string,
+    aiConfigured = false,
+  ): { dash: DashboardData; plan: SmartFinancialPlan } {
+    const { dash, built } = buildDashboard(loadVault(), month, aiConfigured);
+    const plan = generateSpendingAndInvestmentPlan({
+      profile: built.profile,
+      snapshot: built.snapshot,
+      transactions: built.txs,
+      commitments: built.commitments,
+      budgets: built.budgets,
     });
-
-    const recentTransactions = [...txs]
-      .sort((a, b) => {
-        if (b.occurred_on !== a.occurred_on) {
-          return b.occurred_on.localeCompare(a.occurred_on);
-        }
-        return b.created_at.localeCompare(a.created_at);
-      })
-      .slice(0, 8);
-
-    const upcomingCommitments = commitments
-      .filter((c) => c.status === "upcoming")
-      .sort((a, b) => a.next_due_date.localeCompare(b.next_due_date));
-
-    const hasRealRecords =
-      vault.profile.onboarding_completed ||
-      vault.transactions.some((x) => !x.is_demo) ||
-      toCents(vault.profile.starting_balance) !== 0;
-
-    return {
-      profile,
-      snapshot,
-      recent_transactions: recentTransactions,
-      upcoming_commitments: upcomingCommitments,
-      savings_goals: goals,
-      has_real_records: hasRealRecords,
-      ai_configured: aiConfigured,
-    };
+    return { dash, plan };
   },
 
   getReports(months = 6): ReportsData {
@@ -1298,11 +1495,14 @@ export const onDeviceDb = {
   },
 
   importFullBackupJson(rawJson: string): void {
-    const parsed = JSON.parse(rawJson) as OnDeviceVault;
-    if (!parsed || typeof parsed !== "object" || !parsed.profile) {
-      throw new Error("Invalid Balancio backup file.");
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawJson);
+    } catch {
+      throw new Error("Invalid Balancio backup file: not valid JSON.");
     }
-    saveVault(parsed);
+    const vault = validateBackup(parsed);
+    saveVault(vault);
   },
 
   // AI Conversation Persistence
@@ -1324,7 +1524,7 @@ export const onDeviceDb = {
     const vault = loadVault();
     if (conversationId) {
       const found = vault.ai_conversations.find((c) => c.id === conversationId);
-      if (found) return found;
+      if (found) return { ...found };
     }
     const created: AIConversation = {
       id: uid(),
@@ -1333,7 +1533,7 @@ export const onDeviceDb = {
     };
     vault.ai_conversations.push(created);
     saveVault(vault);
-    return created;
+    return { ...created };
   },
 
   appendMessage(msg: Omit<AIMessage, "id" | "created_at">): AIMessage {
@@ -1347,7 +1547,7 @@ export const onDeviceDb = {
     const conv = vault.ai_conversations.find((c) => c.id === msg.conversation_id);
     if (conv) conv.updated_at = created.created_at;
     saveVault(vault);
-    return created;
+    return { ...created };
   },
 
   resolvePendingMessage(

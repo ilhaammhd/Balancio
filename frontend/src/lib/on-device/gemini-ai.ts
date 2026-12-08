@@ -5,9 +5,16 @@ import {
   todayIsoDate,
 } from "@/lib/on-device/financial-engine";
 import { onDeviceDb } from "@/lib/on-device/ledger-db";
-import type { AIMessage, AIStatus, PendingActionPayload } from "@/lib/types";
+import type {
+  AIMessage,
+  AIStatus,
+  DashboardData,
+  PendingActionPayload,
+  SmartFinancialPlan,
+} from "@/lib/types";
 
 const GEMINI_KEYS_STORAGE = "balancio_gemini_keys_v1";
+const GEMINI_TIMEOUT_MS = 20_000;
 const MODELS = [
   "gemini-2.5-flash",
   "gemini-2.5-flash-lite",
@@ -30,10 +37,9 @@ export function setStoredGeminiKeysRaw(raw: string): void {
 }
 
 export function parseConfiguredGeminiKeys(): string[] {
-  const raw =
-    getStoredGeminiKeysRaw() ||
-    process.env.NEXT_PUBLIC_GEMINI_API_KEYS ||
-    "";
+  // Keys come ONLY from user-entered on-device storage. Never fall back to a
+  // NEXT_PUBLIC_* env var: those are baked into the shipped APK bundle.
+  const raw = getStoredGeminiKeysRaw();
   const parts = raw
     .split(/[\n,;]+/)
     .map((s) => s.trim())
@@ -82,56 +88,69 @@ export function getOnDeviceAiStatus(): AIStatus {
   };
 }
 
+const MONTH_LONG_NAMES = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+] as const;
+
+const MONTH_SHORT_NAMES = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
 function formatHumanMonth(ym: string): string {
   const [y, m] = ym.slice(0, 7).split("-").map(Number);
-  const months = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-  ];
-  return m ? `${months[(m - 1) % 12]} ${y}` : ym;
+  return m ? `${MONTH_LONG_NAMES[(m - 1) % 12]} ${y}` : ym;
 }
 
 function formatHumanDate(iso: string): string {
   const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
-  const months = [
-    "Jan",
-    "Feb",
-    "Mar",
-    "Apr",
-    "May",
-    "Jun",
-    "Jul",
-    "Aug",
-    "Sep",
-    "Oct",
-    "Nov",
-    "Dec",
-  ];
-  return m ? `${String(d).padStart(2, "0")} ${months[(m - 1) % 12]} ${y}` : iso;
+  return m
+    ? `${String(d).padStart(2, "0")} ${MONTH_SHORT_NAMES[(m - 1) % 12]} ${y}`
+    : iso;
+}
+
+interface ChatContext {
+  dash: DashboardData;
+  plan: SmartFinancialPlan;
+}
+
+function buildChatContext(activeMonth?: string, aiConfigured = false): ChatContext {
+  // Single snapshot computation shared by dashboard view + spend/invest plan
+  return onDeviceDb.getDashboardWithPlan(activeMonth, aiConfigured);
 }
 
 function buildOfflineResponse(
   prompt: string,
-  activeMonth?: string,
+  ctx: ChatContext,
 ): {
   content: string;
   pendingAction: PendingActionPayload | null;
 } {
   const lower = prompt.trim().toLowerCase();
-  const dash = onDeviceDb.getDashboard(activeMonth);
+  const { dash, plan } = ctx;
   const snap = dash.snapshot;
   const sym = snap.currency_symbol || "₹";
-  const plan = onDeviceDb.getBudgetRecommendations(activeMonth);
   const monthLabel = formatHumanMonth(snap.period_month);
   const paydayLabel = formatHumanDate(snap.effective_payday);
 
@@ -283,10 +302,39 @@ function buildOfflineResponse(
   };
 }
 
+type GeminiTurn = { role: "user" | "model"; parts: { text: string }[] };
+
+/**
+ * Gemini requires the conversation to start with a `user` turn and to
+ * alternate roles. Drop leading `model` turns and merge consecutive
+ * same-role turns so we never trigger a 400.
+ */
+function sanitizeHistory(history: AIMessage[], prompt: string): GeminiTurn[] {
+  const turns: GeminiTurn[] = [];
+  const raw = [
+    ...history.slice(-6).map((m) => ({
+      role: (m.role === "assistant" ? "model" : "user") as GeminiTurn["role"],
+      text: m.content || "",
+    })),
+    { role: "user" as const, text: prompt },
+  ];
+  for (const t of raw) {
+    if (!t.text.trim()) continue;
+    if (turns.length === 0 && t.role === "model") continue;
+    const last = turns[turns.length - 1];
+    if (last && last.role === t.role) {
+      last.parts[0].text = `${last.parts[0].text}\n\n${t.text}`;
+    } else {
+      turns.push({ role: t.role, parts: [{ text: t.text }] });
+    }
+  }
+  return turns;
+}
+
 async function callGeminiWithFailover(
   prompt: string,
   history: AIMessage[],
-  activeMonth?: string,
+  ctx: ChatContext,
 ): Promise<string | null> {
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
     return null;
@@ -294,8 +342,7 @@ async function callGeminiWithFailover(
   const keys = getHealthyKeys();
   if (keys.length === 0) return null;
 
-  const dash = onDeviceDb.getDashboard(activeMonth, true);
-  const plan = onDeviceDb.getBudgetRecommendations(activeMonth);
+  const { dash, plan } = ctx;
 
   const systemInstruction = `You are Balancio, a calm, exact Personal AI Accountant running privately on the user's Android phone.
 STRICT RULES:
@@ -304,41 +351,40 @@ STRICT RULES:
 3. Keep answers concise, clear, and actionable in Markdown bullet points.
 
 LIVE LEDGER SNAPSHOT:
-${JSON.stringify(
-  {
-    snapshot: dash.snapshot,
-    upcoming_commitments: dash.upcoming_commitments,
-    savings_goals: dash.savings_goals,
-    spend_and_invest_plan: plan,
-  },
-  null,
-)}
+${JSON.stringify({
+  snapshot: dash.snapshot,
+  upcoming_commitments: dash.upcoming_commitments,
+  savings_goals: dash.savings_goals,
+  spend_and_invest_plan: plan,
+})}
 `;
 
-  const contents = [
-    ...history.slice(-6).map((m) => ({
-      role: m.role === "assistant" ? "model" : "user",
-      parts: [{ text: m.content }],
-    })),
-    { role: "user", parts: [{ text: prompt }] },
-  ];
+  const contents = sanitizeHistory(history, prompt);
+  const body = JSON.stringify({
+    system_instruction: { parts: [{ text: systemInstruction }] },
+    contents,
+    generationConfig: {
+      temperature: 0.2,
+      maxOutputTokens: 700,
+    },
+  });
 
   for (const key of keys) {
+    let keyIsDead = false;
     for (const model of MODELS) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
       try {
         const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
           {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              system_instruction: { parts: [{ text: systemInstruction }] },
-              contents,
-              generationConfig: {
-                temperature: 0.2,
-                maxOutputTokens: 700,
-              },
-            }),
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": key,
+            },
+            body,
+            signal: controller.signal,
           },
         );
 
@@ -357,18 +403,26 @@ ${JSON.stringify(
           const errText = await res.text();
           if (/API_KEY_INVALID|expired|permission/i.test(errText) || res.status !== 400) {
             deadKeys.add(key);
+            keyIsDead = true;
             break; // rotate immediately to next API key
           }
-        } else if (res.status === 429 || res.status >= 500) {
-          // Try next fallback model on 429/5xx, then cooldown key
+        }
+        // 429 / 5xx / empty candidates -> try next fallback model
+      } catch (err) {
+        const aborted =
+          controller.signal.aborted ||
+          (err instanceof DOMException && err.name === "AbortError");
+        if (aborted) {
+          // Timeout is transient: try the next model on this key
           continue;
         }
-      } catch {
-        // Network error -> fall through to next key or offline engine
+        // Network error -> move on to next key (or offline engine)
         break;
+      } finally {
+        clearTimeout(timer);
       }
     }
-    cooldownUntil.set(key, Date.now() + 60_000);
+    if (!keyIsDead) cooldownUntil.set(key, Date.now() + 60_000);
   }
 
   return null;
@@ -401,8 +455,11 @@ export async function sendOnDeviceAiChat(payload: {
     pending_action: null,
   });
 
+  // Compute the dashboard snapshot + plan ONCE per message and share it.
+  const ctx = buildChatContext(payload.active_month, true);
+
   // Check deterministic action proposals first (add transaction / apply budgets / create goal)
-  const offline = buildOfflineResponse(payload.message, payload.active_month);
+  const offline = buildOfflineResponse(payload.message, ctx);
   if (offline.pendingAction) {
     const assistantMsg = onDeviceDb.appendMessage({
       conversation_id: conv.id,
@@ -423,11 +480,7 @@ export async function sendOnDeviceAiChat(payload: {
   }
 
   // Otherwise try multi-key Gemini LLM first, falling back seamlessly to offline deterministic engine
-  const llmReply = await callGeminiWithFailover(
-    payload.message,
-    history,
-    payload.active_month,
-  );
+  const llmReply = await callGeminiWithFailover(payload.message, history, ctx);
 
   const assistantMsg = onDeviceDb.appendMessage({
     conversation_id: conv.id,

@@ -1,12 +1,13 @@
+import { todayIsoDate } from "@/lib/on-device/financial-engine";
 import {
   getOnDeviceAiStatus,
   sendOnDeviceAiChat,
 } from "@/lib/on-device/gemini-ai";
 import {
+  flushVault,
   hydrateVaultFromIndexedDb,
   onDeviceDb,
 } from "@/lib/on-device/ledger-db";
-import { createBrowserSupabaseClient } from "@/lib/supabase/client";
 import type {
   AIConversation,
   AIMessage,
@@ -65,6 +66,8 @@ async function getAuthHeaders(): Promise<Record<string, string>> {
     "Content-Type": "application/json",
   };
   if (typeof window !== "undefined" && !isOnDeviceMode()) {
+    // Lazy-load supabase so it is never bundled into the on-device (APK) path.
+    const { createBrowserSupabaseClient } = await import("@/lib/supabase/client");
     const supabase = createBrowserSupabaseClient();
     if (supabase) {
       const { data } = await supabase.auth.getSession();
@@ -107,12 +110,7 @@ async function apiRequest<T>(
   return (await response.json()) as T;
 }
 
-function triggerTextDownload(
-  content: string,
-  filename: string,
-  mimeType: string,
-): void {
-  const blob = new Blob([content], { type: mimeType });
+function triggerBlobDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -120,7 +118,50 @@ function triggerTextDownload(
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  // Revoke later: some WebViews start the download asynchronously.
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+async function isNativeCapacitor(): Promise<boolean> {
+  if (typeof window === "undefined") return false;
+  try {
+    const { Capacitor } = await import("@capacitor/core");
+    return Capacitor.isNativePlatform();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Saves a text file for the user. On native Android, writes to the app cache
+ * via @capacitor/filesystem and opens the system share sheet so the user can
+ * save it to Files/Drive/etc. On web, falls back to an anchor download.
+ */
+async function saveTextFile(
+  content: string,
+  filename: string,
+  mimeType: string,
+  title: string,
+): Promise<void> {
+  if (await isNativeCapacitor()) {
+    const [{ Filesystem, Directory, Encoding }, { Share }] = await Promise.all([
+      import("@capacitor/filesystem"),
+      import("@capacitor/share"),
+    ]);
+    const result = await Filesystem.writeFile({
+      path: filename,
+      data: content,
+      directory: Directory.Cache,
+      encoding: Encoding.UTF8,
+    });
+    await Share.share({
+      title,
+      url: result.uri,
+      dialogTitle: "Save or share backup",
+    });
+    return;
+  }
+  triggerBlobDownload(new Blob([content], { type: mimeType }), filename);
 }
 
 export async function fetchBackendHealth(): Promise<{
@@ -547,16 +588,16 @@ export const api = {
     return apiRequest<ReportsData>(`/api/v1/reports?months=${months}`);
   },
 
-  getCsvExportUrl: () => `${getApiBaseUrl()}/api/v1/reports/export.csv`,
-
   downloadCsv: async () => {
+    const filename = `balancio-ledger-${todayIsoDate()}.csv`;
     if (isOnDeviceMode()) {
       await hydrateVaultFromIndexedDb();
       const csv = onDeviceDb.exportCsvString();
-      triggerTextDownload(
+      await saveTextFile(
         csv,
-        `balancio-ledger-${new Date().toISOString().slice(0, 10)}.csv`,
+        filename,
         "text/csv;charset=utf-8",
+        "Balancio ledger export",
       );
       return;
     }
@@ -568,29 +609,25 @@ export const api = {
       throw new Error(`Failed to export CSV (${res.status})`);
     }
     const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `balancio-ledger-${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(blob, filename);
   },
 
   downloadFullBackupJson: async () => {
     await hydrateVaultFromIndexedDb();
     const json = onDeviceDb.exportFullBackupJson();
-    triggerTextDownload(
+    await saveTextFile(
       json,
-      `balancio-backup-${new Date().toISOString().slice(0, 10)}.json`,
+      `balancio-backup-${todayIsoDate()}.json`,
       "application/json;charset=utf-8",
+      "Balancio backup",
     );
   },
 
   restoreFullBackupJson: async (rawJson: string) => {
     await hydrateVaultFromIndexedDb();
     onDeviceDb.importFullBackupJson(rawJson);
+    // Persist immediately: callers may reload the page right after restoring.
+    flushVault();
   },
 
   getAiStatus: async (): Promise<AIStatus> => {

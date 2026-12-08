@@ -17,7 +17,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import type { Commitment, IncomeRecord } from "@/lib/types";
-import { formatCurrency } from "@/lib/utils";
+import { formatCurrency, localIsoDate } from "@/lib/utils";
 
 export default function MyFinancesPage() {
   const { dashboard, dataVersion, notifyDataMutated, askAccountant } =
@@ -31,14 +31,14 @@ export default function MyFinancesPage() {
   const [sourceName, setSourceName] = React.useState("Monthly Salary");
   const [incomeAmt, setIncomeAmt] = React.useState("");
   const [incomeDate, setIncomeDate] = React.useState(() =>
-    new Date().toISOString().slice(0, 10),
+    localIsoDate(),
   );
 
   const [commitmentModal, setCommitmentModal] = React.useState(false);
   const [billTitle, setBillTitle] = React.useState("");
   const [billAmt, setBillAmt] = React.useState("");
   const [billDueDate, setBillDueDate] = React.useState(() =>
-    new Date().toISOString().slice(0, 10),
+    localIsoDate(),
   );
   const [billFrequency, setBillFrequency] = React.useState("monthly");
   const [busyId, setBusyId] = React.useState<string | null>(null);

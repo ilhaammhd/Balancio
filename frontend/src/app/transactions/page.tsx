@@ -56,30 +56,59 @@ function TransactionsContent() {
     setMonthFilter(activeMonth);
   }, [activeMonth]);
 
-  const load = React.useCallback(async () => {
-    setLoading(true);
-    try {
-      const [txs, cats] = await Promise.all([
-        api.listTransactions({
-          search: search.trim() || undefined,
-          type: typeFilter,
-          category_name: categoryFilter,
-          month: startDate || endDate ? undefined : monthFilter || undefined,
-          start_date: startDate || undefined,
-          end_date: endDate || undefined,
-        }),
-        api.listCategories(),
-      ]);
-      setTransactions(txs);
-      setCategories(cats);
-    } finally {
-      setLoading(false);
-    }
-  }, [search, typeFilter, categoryFilter, monthFilter, startDate, endDate]);
+  // Debounce free-text search so we don't re-query the ledger on every keystroke.
+  const [debouncedSearch, setDebouncedSearch] = React.useState(search);
+  React.useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search), 250);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  // Categories rarely change; load them independently of filters.
+  React.useEffect(() => {
+    let active = true;
+    void api
+      .listCategories()
+      .then((cats) => {
+        if (active) setCategories(cats);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [dataVersion]);
 
   React.useEffect(() => {
-    void load();
-  }, [load, dataVersion]);
+    let active = true;
+    setLoading(true);
+    api
+      .listTransactions({
+        search: debouncedSearch.trim() || undefined,
+        type: typeFilter,
+        category_name: categoryFilter,
+        month: startDate || endDate ? undefined : monthFilter || undefined,
+        start_date: startDate || undefined,
+        end_date: endDate || undefined,
+      })
+      .then((txs) => {
+        // Ignore stale responses from an older filter combination.
+        if (active) setTransactions(txs);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [
+    debouncedSearch,
+    typeFilter,
+    categoryFilter,
+    monthFilter,
+    startDate,
+    endDate,
+    dataVersion,
+  ]);
 
   async function confirmDelete() {
     if (!deleteTarget) return;
@@ -146,12 +175,14 @@ function TransactionsContent() {
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search merchant, source, or notes..."
+                aria-label="Search transactions"
                 className="pl-9 text-xs"
               />
             </div>
             <select
               value={typeFilter}
               onChange={(e) => setTypeFilter(e.target.value)}
+              aria-label="Filter by type"
               className="h-10 rounded-[12px] border border-input bg-background px-3 text-xs"
             >
               <option value="all">All Types</option>
@@ -162,6 +193,7 @@ function TransactionsContent() {
             <select
               value={categoryFilter}
               onChange={(e) => setCategoryFilter(e.target.value)}
+              aria-label="Filter by category"
               className="h-10 rounded-[12px] border border-input bg-background px-3 text-xs"
             >
               <option value="all">All Categories</option>

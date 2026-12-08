@@ -46,6 +46,18 @@ function greetingByHour(): string {
   return "Good evening";
 }
 
+/**
+ * The static export prerenders this page at build time, so the greeting must be
+ * computed on the device after mount to avoid a hydration mismatch.
+ */
+function useGreeting(): string {
+  const [greeting, setGreeting] = React.useState("Hello");
+  React.useEffect(() => {
+    setGreeting(greetingByHour());
+  }, []);
+  return greeting;
+}
+
 function splitMoneyParts(
   amountStr: string | number,
   symbol: string,
@@ -163,6 +175,7 @@ function HomeContent() {
     showToast,
   } = useFinance();
   const { openDrawer, toggleSearch } = useMobileShell();
+  const greeting = useGreeting();
 
   const [hideBalance, setHideBalance] = React.useState(false);
   const [payingId, setPayingId] = React.useState<string | null>(null);
@@ -210,7 +223,7 @@ function HomeContent() {
           <BrandLogo size="sm" className="h-9 w-9 rounded-xl" />
           <div className="min-w-0">
             <h1 className="truncate text-base font-bold tracking-tight text-foreground">
-              {greetingByHour()}
+              {greeting}
               {profile?.full_name ? `, ${profile.full_name}` : ""}
             </h1>
             <p className="truncate text-[11px] text-muted-foreground">

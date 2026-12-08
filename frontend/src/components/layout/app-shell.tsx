@@ -72,13 +72,41 @@ export function useMobileShell() {
   return React.useContext(ShellDrawerContext);
 }
 
+/** True when a persistent AppShell is already mounted higher in the tree. */
+const ShellMountedContext = React.createContext(false);
+
+/** Routes that render without the mobile app frame. */
+const SHELL_EXCLUDED_PREFIXES = ["/auth/callback", "/offline"];
+
+/**
+ * Mounted once in the root layout so the phone frame, bottom nav, modals and
+ * drawer persist across navigations instead of remounting on every tab tap.
+ */
+export function PersistentShell({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  if (SHELL_EXCLUDED_PREFIXES.some((p) => pathname.startsWith(p))) {
+    return <>{children}</>;
+  }
+  return <AppShellFrame>{children}</AppShellFrame>;
+}
+
 interface AppShellProps {
   title?: string;
   subtitle?: string;
   children: React.ReactNode;
 }
 
+/**
+ * Pages still wrap themselves in <AppShell>; when the persistent shell is
+ * already mounted this is a zero-cost passthrough.
+ */
 export function AppShell({ children }: AppShellProps) {
+  const alreadyMounted = React.useContext(ShellMountedContext);
+  if (alreadyMounted) return <>{children}</>;
+  return <AppShellFrame>{children}</AppShellFrame>;
+}
+
+function AppShellFrame({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const {
@@ -105,6 +133,19 @@ export function AppShell({ children }: AppShellProps) {
     setMobileNavOpen(false);
     setSearchOpen(false);
   }, [pathname]);
+
+  // Escape closes the navigation drawer / search bar.
+  React.useEffect(() => {
+    if (!mobileNavOpen && !searchOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setMobileNavOpen(false);
+        setSearchOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [mobileNavOpen, searchOpen]);
 
   function handleSearchSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -157,6 +198,7 @@ export function AppShell({ children }: AppShellProps) {
   );
 
   return (
+    <ShellMountedContext.Provider value={true}>
     <ShellDrawerContext.Provider value={drawerCtx}>
       {/* Outer Studio Wrapper: Full-bleed on mobile phones (< sm), realistic centered Android Phone Simulator on Mac/Desktop (sm+) */}
       <div className="flex h-[100dvh] w-full items-center justify-center overflow-hidden bg-[#E7ECE5] dark:bg-[#000000] sm:p-4">
@@ -237,6 +279,7 @@ export function AppShell({ children }: AppShellProps) {
                 type="button"
                 disabled={togglingDemo}
                 onClick={() => void handleExitDemo()}
+                aria-label="Exit demo mode"
                 className="font-semibold underline hover:opacity-80"
               >
                 Exit
@@ -269,6 +312,7 @@ export function AppShell({ children }: AppShellProps) {
               <div
                 className="absolute inset-0 bg-black/40 backdrop-blur-[2px]"
                 onClick={() => setMobileNavOpen(false)}
+                aria-hidden="true"
               />
               <aside className="absolute inset-y-0 left-0 flex w-72 max-w-[82%] flex-col justify-between border-r border-border bg-card p-4 pt-[max(1rem,env(safe-area-inset-top))] shadow-2xl">
                 <div className="space-y-4 overflow-y-auto">
@@ -392,5 +436,6 @@ export function AppShell({ children }: AppShellProps) {
         </div>
       </div>
     </ShellDrawerContext.Provider>
+    </ShellMountedContext.Provider>
   );
 }

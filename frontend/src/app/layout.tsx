@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import { FinanceProvider } from "@/components/finance/finance-provider";
+import { PersistentShell } from "@/components/layout/app-shell";
 import { PwaProvider } from "@/components/pwa/pwa-provider";
 import { ThemeProvider } from "@/components/theme-provider";
 import "./globals.css";
@@ -78,7 +79,9 @@ export default function RootLayout({
           disableTransitionOnChange
         >
           <PwaProvider>
-            <FinanceProvider>{children}</FinanceProvider>
+            <FinanceProvider>
+              <PersistentShell>{children}</PersistentShell>
+            </FinanceProvider>
           </PwaProvider>
         </ThemeProvider>
       </body>
