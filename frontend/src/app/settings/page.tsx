@@ -2,10 +2,11 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { Bot, Download, Lock, LogOut, RotateCcw } from "lucide-react";
+import { Bot, Download, Lock, LogOut, RefreshCw, RotateCcw } from "lucide-react";
 import { useTheme } from "next-themes";
 import { useFinance } from "@/components/finance/finance-provider";
 import { AppShell } from "@/components/layout/app-shell";
+import { AppUpdaterCard } from "@/components/pwa/app-updater-card";
 import { InstallAppCard } from "@/components/pwa/install-app-card";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Badge } from "@/components/ui/badge";
@@ -51,6 +52,7 @@ export default function SettingsPage() {
   const [authEmail, setAuthEmail] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState(false);
   const [savedNotice, setSavedNotice] = React.useState<string | null>(null);
+  const [updateCheckClicks, setUpdateCheckClicks] = React.useState(0);
   const supabaseReady = isSupabasePublicConfigured();
 
   React.useEffect(() => {
@@ -140,8 +142,24 @@ export default function SettingsPage() {
           <div className="flex flex-wrap items-center gap-2">
             <ThemeToggle />
             <Button
+              type="button"
               variant="outline"
               size="sm"
+              className="h-8 gap-1.5 rounded-full px-3 text-xs font-medium"
+              onClick={() => {
+                setUpdateCheckClicks((c) => c + 1);
+                document
+                  .getElementById("app-update-card")
+                  ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+              }}
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>Update</span>
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 rounded-full px-3 text-xs font-medium"
               onClick={() => setOnboardingOpen(true)}
             >
               Quick Money Setup
@@ -150,6 +168,8 @@ export default function SettingsPage() {
         </div>
 
         <div className="space-y-4">
+          <AppUpdaterCard triggerCheckCounter={updateCheckClicks} />
+
           <Card>
             <CardHeader>
               <CardTitle>Your Money &amp; Salary Setup</CardTitle>

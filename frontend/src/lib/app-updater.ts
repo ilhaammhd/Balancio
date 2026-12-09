@@ -1,0 +1,157 @@
+import { flushVault } from "@/lib/on-device/ledger-db";
+
+const GITHUB_RELEASE_API =
+  "https://api.github.com/repos/ilhaammhd/Balancio/releases/tags/android-latest";
+export const DIRECT_APK_URL =
+  "https://github.com/ilhaammhd/Balancio/releases/download/android-latest/Balancio.apk";
+
+export interface InstalledBuildInfo {
+  buildNumber: number;
+  versionLabel: string;
+  commitSha: string;
+  buildTimeIso: string;
+  isLocalDev: boolean;
+}
+
+export interface RemoteReleaseInfo {
+  versionLabel: string;
+  remoteBuildNumber: number | null;
+  remoteSha: string | null;
+  publishedAtIso: string;
+  sizeBytes: number;
+  downloadUrl: string;
+  updateAvailable: boolean;
+}
+
+export function getInstalledBuildInfo(): InstalledBuildInfo {
+  const rawNum = Number.parseInt(
+    process.env.NEXT_PUBLIC_BUILD_NUMBER || "0",
+    10,
+  );
+  const buildNumber = Number.isFinite(rawNum) && rawNum > 0 ? rawNum : 0;
+  const commitSha = (process.env.NEXT_PUBLIC_BUILD_SHA || "local").slice(0, 7);
+  const buildTimeIso =
+    process.env.NEXT_PUBLIC_BUILD_TIME || new Date().toISOString();
+  const isLocalDev = buildNumber === 0 && commitSha === "local";
+
+  return {
+    buildNumber,
+    versionLabel: buildNumber > 0 ? `v1.0.${buildNumber}` : "v1.0 (Local)",
+    commitSha,
+    buildTimeIso,
+    isLocalDev,
+  };
+}
+
+export async function checkLatestApkRelease(): Promise<RemoteReleaseInfo> {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    throw new Error("You are offline. Turn on Wi-Fi or mobile data to check for app updates.");
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12_000);
+
+  try {
+    const res = await fetch(GITHUB_RELEASE_API, {
+      method: "GET",
+      headers: { Accept: "application/vnd.github+json" },
+      cache: "no-store",
+      signal: controller.signal,
+    });
+
+    if (!res.ok) {
+      throw new Error(`Could not reach update server (HTTP ${res.status}).`);
+    }
+
+    const data = (await res.json()) as {
+      body?: string;
+      published_at?: string;
+      updated_at?: string;
+      assets?: Array<{
+        name?: string;
+        size?: number;
+        updated_at?: string;
+        browser_download_url?: string;
+      }>;
+    };
+
+    const apkAsset =
+      data.assets?.find((a) => a.name === "Balancio.apk") || data.assets?.[0];
+    const body = data.body || "";
+
+    const buildMatch = body.match(/Build:\s*#(\d+)/i);
+    const shaMatch = body.match(/Commit:\s*`?([0-9a-f]{7,40})`?/i);
+
+    const remoteBuildNumber = buildMatch
+      ? Number.parseInt(buildMatch[1], 10)
+      : null;
+    const remoteSha = shaMatch ? shaMatch[1].slice(0, 7) : null;
+    const publishedAtIso =
+      apkAsset?.updated_at ||
+      data.updated_at ||
+      data.published_at ||
+      new Date().toISOString();
+    const sizeBytes = apkAsset?.size || 6_070_000;
+    const downloadUrl = apkAsset?.browser_download_url || DIRECT_APK_URL;
+
+    const installed = getInstalledBuildInfo();
+
+    let updateAvailable = false;
+    if (installed.buildNumber > 0 && remoteBuildNumber !== null) {
+      updateAvailable = remoteBuildNumber > installed.buildNumber;
+    } else if (!installed.isLocalDev && remoteSha) {
+      updateAvailable = remoteSha !== installed.commitSha;
+    } else if (!installed.isLocalDev) {
+      const remoteTs = Date.parse(publishedAtIso);
+      const localTs = Date.parse(installed.buildTimeIso);
+      if (Number.isFinite(remoteTs) && Number.isFinite(localTs)) {
+        updateAvailable = remoteTs > localTs + 90_000;
+      }
+    }
+
+    const versionLabel =
+      remoteBuildNumber !== null
+        ? `v1.0.${remoteBuildNumber}`
+        : remoteSha
+          ? `Latest (${remoteSha})`
+          : "Latest APK";
+
+    return {
+      versionLabel,
+      remoteBuildNumber,
+      remoteSha,
+      publishedAtIso,
+      sizeBytes,
+      downloadUrl,
+      updateAvailable,
+    };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw new Error("Update check timed out. Check your connection and try again.");
+    }
+    throw err instanceof Error
+      ? err
+      : new Error("Failed to check for updates.");
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Flushes all pending on-phone ledger changes first, then hands the fresh APK
+ * URL (with cache-buster) to Android's system downloader / browser installer.
+ */
+export function triggerApkDownload(url: string = DIRECT_APK_URL): void {
+  flushVault();
+  if (typeof window === "undefined") return;
+  const sep = url.includes("?") ? "&" : "?";
+  const bustedUrl = `${url}${sep}v=${Date.now()}`;
+  const win = window as Window & {
+    Capacitor?: { isNativePlatform?: () => boolean };
+  };
+  if (win.Capacitor?.isNativePlatform?.()) {
+    window.open(bustedUrl, "_system");
+  } else {
+    window.open(bustedUrl, "_blank", "noopener,noreferrer");
+  }
+}

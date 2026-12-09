@@ -50,6 +50,27 @@ jobs:
         working-directory: frontend
         run: npx cap sync android
 
+      - name: Restore or Initialize Persistent APK Signing Key
+        run: |
+          mkdir -p "$HOME/.android"
+          KEY_URL="https://github.com/${{ github.repository }}/releases/download/android-latest/balancio-debug.keystore"
+          if curl -fsSL "$KEY_URL" -o "$HOME/.android/debug.keystore"; then
+            echo "Restored persistent Balancio APK signing keystore."
+          else
+            echo "Creating persistent Balancio APK signing keystore..."
+            rm -f "$HOME/.android/debug.keystore"
+            keytool -genkeypair -v \
+              -keystore "$HOME/.android/debug.keystore" \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          cp "$HOME/.android/debug.keystore" balancio-debug.keystore
+
       - name: Assemble Installable Android APK
         working-directory: frontend/android
         run: |
@@ -72,14 +93,18 @@ jobs:
           name: "Balancio Android App (100% On-Phone Offline APK)"
           body: |
             ### Balancio — Standalone Android App (`Balancio.apk`)
+            - **Build:** #${{ github.run_number }} (`v1.0.${{ github.run_number }}`)
+            - **Commit:** `${{ github.sha }}`
             - **100% On-Phone Private Vault:** Runs completely offline on your Android phone with zero website or server hosting ($0/month forever).
-            - **On-Phone Gemini AI Failover:** Optional comma-separated free Google Gemini API keys in **Settings -> On-Phone Vault & AI Keys**.
-            - **Backup & Restore:** Export/Restore full `.json` ledger backups or `.csv` spreadsheets anytime from Settings.
+            - **In-App One-Tap Updates:** Check for updates and install new versions directly from **Profile -> App Version & Update**.
+            - **On-Phone Gemini AI Failover:** Optional comma-separated free Google Gemini API keys in **Profile -> On-Phone Vault & AI Keys**.
+            - **Backup & Restore:** Export/Restore full `.json` ledger backups or `.csv` spreadsheets anytime from Profile.
 
-            #### How to Install on Android:
-            1. Tap **`Balancio.apk`** below on your Android phone to download.
-            2. Open the downloaded `Balancio.apk` file (allow *Install unknown apps* if prompted by Android).
-            3. Launch **Balancio** from your app drawer.
-          files: Balancio.apk
+            #### How to Install / Update on Android:
+            1. Tap **`Balancio.apk`** below (or tap **Update** inside the Balancio app on **Profile**).
+            2. Open the downloaded `Balancio.apk` file and tap **Install / Update**.
+          files: |
+            Balancio.apk
+            balancio-debug.keystore
           prerelease: false
           make_latest: "true"
