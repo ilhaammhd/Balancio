@@ -587,19 +587,38 @@ function buildActiveSnapshot(vault: OnDeviceVault, month?: string) {
   return { profile, txs, commitments, budgets, goals, contribs, snapshot };
 }
 
+function compareTxDesc(a: Transaction, b: Transaction): number {
+  if (b.occurred_on !== a.occurred_on) {
+    return b.occurred_on.localeCompare(a.occurred_on);
+  }
+  return b.created_at.localeCompare(a.created_at);
+}
+
+/** O(N) top-K recent selector — avoids copying & sorting the entire ledger. */
+function pickTopRecentTransactions(txs: Transaction[], k = 8): Transaction[] {
+  if (txs.length <= k) {
+    return [...txs].sort(compareTxDesc).map((t) => ({ ...t }));
+  }
+  const top: Transaction[] = [];
+  for (const tx of txs) {
+    if (top.length === k && compareTxDesc(tx, top[k - 1]) >= 0) {
+      continue;
+    }
+    let pos = top.length;
+    while (pos > 0 && compareTxDesc(tx, top[pos - 1]) < 0) {
+      pos -= 1;
+    }
+    top.splice(pos, 0, tx);
+    if (top.length > k) top.pop();
+  }
+  return top.map((t) => ({ ...t }));
+}
+
 function buildDashboard(vault: OnDeviceVault, month: string | undefined, aiConfigured: boolean) {
   const built = buildActiveSnapshot(vault, month);
   const { profile, txs, commitments, goals, snapshot } = built;
 
-  const recentTransactions = [...txs]
-    .sort((a, b) => {
-      if (b.occurred_on !== a.occurred_on) {
-        return b.occurred_on.localeCompare(a.occurred_on);
-      }
-      return b.created_at.localeCompare(a.created_at);
-    })
-    .slice(0, 8)
-    .map((t) => ({ ...t }));
+  const recentTransactions = pickTopRecentTransactions(txs, 8);
 
   const upcomingCommitments = commitments
     .filter((c) => c.status === "upcoming")
@@ -1358,6 +1377,42 @@ export const onDeviceDb = {
 
   getDashboard(month?: string, aiConfigured = false): DashboardData {
     return buildDashboard(loadVault(), month, aiConfigured).dash;
+  },
+
+  /**
+   * Lightweight chat context: computes the dashboard snapshot ONCE and exposes
+   * active transactions, categories, and a memoized lazy `getPlan()` thunk so
+   * quick offline commands skip multi-month plan generation completely.
+   */
+  getChatContext(
+    month?: string,
+    aiConfigured = false,
+  ): {
+    dash: DashboardData;
+    txs: Transaction[];
+    categories: Category[];
+    getPlan: () => SmartFinancialPlan;
+  } {
+    const vault = loadVault();
+    const { dash, built } = buildDashboard(vault, month, aiConfigured);
+    let cachedPlan: SmartFinancialPlan | null = null;
+    return {
+      dash,
+      txs: built.txs,
+      categories: vault.categories,
+      getPlan: () => {
+        if (!cachedPlan) {
+          cachedPlan = generateSpendingAndInvestmentPlan({
+            profile: built.profile,
+            snapshot: built.snapshot,
+            transactions: built.txs,
+            commitments: built.commitments,
+            budgets: built.budgets,
+          });
+        }
+        return cachedPlan;
+      },
+    };
   },
 
   /** Dashboard + spend/invest plan from a single snapshot computation. */

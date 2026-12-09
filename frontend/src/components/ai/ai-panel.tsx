@@ -14,13 +14,19 @@ import { cn, formatCurrency } from "@/lib/utils";
 
 const QUICK_PROMPTS = [
   {
-    label: "Spend & Invest Plan",
+    label: "Spend & Invest",
     prompt:
       "Analyse my spending, recommend monthly spending limits, and show how I should spend and invest.",
   },
+  { label: "This Week", prompt: "How much did I spend this week vs last week?" },
+  { label: "Upcoming Bills", prompt: "What upcoming bills are due?" },
+  { label: "10% Savings", prompt: "Am I hitting my 10% monthly savings goal?" },
+  { label: "Afford ₹5,000?", prompt: "Can I afford a purchase of ₹5,000?" },
+  {
+    label: "EMI Check",
+    prompt: "Should I buy for ₹30,000 on a 6-month EMI at 12%?",
+  },
   { label: "Spent Today", prompt: "How much did I spend today?" },
-  { label: "Where Most?", prompt: "Where am I spending most?" },
-  { label: "Afford ₹2,000?", prompt: "Can I afford a purchase of ₹2,000?" },
 ];
 
 export function AIPanel({
@@ -248,10 +254,10 @@ export function AIPanel({
               Ask Balancio anything about your recorded finances:
             </p>
             <ul className="space-y-1.5 text-xs text-muted-foreground">
-              <li>&bull; How much did I spend today?</li>
-              <li>&bull; What is my average monthly spending?</li>
-              <li>&bull; Can I afford a purchase of ₹2,000?</li>
-              <li>&bull; Record an expense of ₹250 for food</li>
+              <li>&bull; How much did I spend this week vs last week?</li>
+              <li>&bull; What upcoming bills are due &amp; will my money last?</li>
+              <li>&bull; Should I buy ₹30,000 on a 6-month EMI at 12%?</li>
+              <li>&bull; Spent 250 on Zomato / Received 5000 bonus</li>
             </ul>
           </div>
         ) : (
@@ -346,26 +352,26 @@ export function AIPanel({
         )}
       </div>
 
-      {/* Quick Action Chips */}
+      {/* Quick Action Chips (Horizontal Single-Row Rail) */}
       <div className="border-t border-border px-3 py-2">
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <button
+            type="button"
+            onClick={() => openTxModal("expense")}
+            className="shrink-0 whitespace-nowrap rounded-full border border-primary/40 bg-primary/15 px-2.5 py-1 text-[11px] font-medium text-primary transition-colors hover:bg-primary/25"
+          >
+            + Quick Entry
+          </button>
           {QUICK_PROMPTS.map((q) => (
             <button
               key={q.label}
               type="button"
               onClick={() => void sendMessage(q.prompt)}
-              className="rounded-full border border-border bg-card px-2.5 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+              className="shrink-0 whitespace-nowrap rounded-full border border-border bg-card px-2.5 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
             >
               {q.label}
             </button>
           ))}
-          <button
-            type="button"
-            onClick={() => openTxModal("expense")}
-            className="rounded-full border border-primary/40 bg-primary/15 px-2.5 py-1 text-[11px] font-medium text-primary transition-colors hover:bg-primary/25"
-          >
-            + Quick Entry
-          </button>
         </div>
       </div>
 
