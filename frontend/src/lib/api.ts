@@ -40,6 +40,40 @@ export interface BackendHealth {
   };
 }
 
+const LAST_BACKUP_STORAGE_KEY = "balancio_last_backup_iso_v1";
+
+export function recordBackupTimestamp(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      LAST_BACKUP_STORAGE_KEY,
+      new Date().toISOString(),
+    );
+    window.dispatchEvent(new Event("balancio:backup-updated"));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getBackupStatus(): {
+  lastBackupIso: string | null;
+  daysSinceBackup: number | null;
+} {
+  if (typeof window === "undefined") {
+    return { lastBackupIso: null, daysSinceBackup: null };
+  }
+  try {
+    const raw = window.localStorage.getItem(LAST_BACKUP_STORAGE_KEY);
+    if (!raw) return { lastBackupIso: null, daysSinceBackup: null };
+    const ts = Date.parse(raw);
+    if (!Number.isFinite(ts)) return { lastBackupIso: null, daysSinceBackup: null };
+    const diffDays = Math.max(0, Math.floor((Date.now() - ts) / 86_400_000));
+    return { lastBackupIso: raw, daysSinceBackup: diffDays };
+  } catch {
+    return { lastBackupIso: null, daysSinceBackup: null };
+  }
+}
+
 export function isOnDeviceMode(): boolean {
   if (process.env.NEXT_PUBLIC_APP_MODE === "on_device") {
     return true;
@@ -621,6 +655,7 @@ export const api = {
       "application/json;charset=utf-8",
       "Balancio backup",
     );
+    recordBackupTimestamp();
   },
 
   restoreFullBackupJson: async (rawJson: string) => {
@@ -628,6 +663,7 @@ export const api = {
     onDeviceDb.importFullBackupJson(rawJson);
     // Persist immediately: callers may reload the page right after restoring.
     flushVault();
+    recordBackupTimestamp();
   },
 
   getAiStatus: async (): Promise<AIStatus> => {

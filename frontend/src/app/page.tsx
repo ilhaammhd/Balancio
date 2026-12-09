@@ -32,6 +32,7 @@ import {
   NotificationsSheet,
   useNotificationsState,
 } from "@/components/finance/notifications-panel";
+import { WeeklyDigestAndDecisionCards } from "@/components/finance/weekly-digest-card";
 import { AppShell, useMobileShell } from "@/components/layout/app-shell";
 import { BrandLogo } from "@/components/ui/brand-logo";
 import { Button } from "@/components/ui/button";
@@ -484,6 +485,12 @@ function HomeContent() {
             </div>
             <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
           </button>
+
+          {/* Smarter Decisions (Purchase & EMI Simulator) + Auto Weekly Digest & Backup Shield */}
+          <WeeklyDigestAndDecisionCards
+            dashboard={dashboard}
+            hideBalance={hideBalance}
+          />
 
           {/* Upcoming Bills Compact Card (only if unpaid bills exist) */}
           {dashboard.upcoming_commitments.length > 0 && (

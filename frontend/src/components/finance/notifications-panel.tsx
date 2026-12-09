@@ -12,6 +12,7 @@ import {
   ShieldAlert,
   X,
 } from "lucide-react";
+import { getBackupStatus } from "@/lib/api";
 import type { DashboardData } from "@/lib/types";
 import { cn, formatCurrency } from "@/lib/utils";
 
@@ -92,6 +93,25 @@ export function buildNotifications(
       tag: "Accountant",
       href: "/finances",
     });
+  }
+
+  // 5. Weekly on-phone backup reminder when real records exist
+  if (dashboard.has_real_records) {
+    const { daysSinceBackup } = getBackupStatus();
+    if (daysSinceBackup === null || daysSinceBackup >= 7) {
+      items.push({
+        id: `backup-reminder-${snap.period_month}`,
+        level: "info",
+        title:
+          daysSinceBackup === null
+            ? "Save your first on-phone backup"
+            : `Backup reminder (${daysSinceBackup} days since last export)`,
+        detail:
+          "Your ledger lives privately on your phone. Export a quick JSON backup to keep a safe copy.",
+        tag: "Backup",
+        href: "/settings",
+      });
+    }
   }
 
   return items;

@@ -10,6 +10,7 @@ import {
   ArrowUpRight,
   BarChart3,
   Bot,
+  Calculator,
   LayoutDashboard,
   Menu,
   PiggyBank,
@@ -38,6 +39,7 @@ interface NavItem {
 const APP_DRAWER_ITEMS: NavItem[] = [
   { label: "Home", href: "/", icon: LayoutDashboard },
   { label: "Transactions", href: "/transactions", icon: ArrowLeftRight },
+  { label: "Can I Afford This? (EMI)", href: "/simulator", icon: Calculator },
   { label: "Spend & Invest Plan", href: "/budgets", icon: SlidersHorizontal },
   { label: "Income & Salary", href: "/income", icon: ArrowDownLeft },
   { label: "Bills & Expenses", href: "/expenses", icon: ArrowUpRight },
@@ -50,6 +52,7 @@ const APP_DRAWER_ITEMS: NavItem[] = [
 
 const PAGE_TITLES: Record<string, string> = {
   "/transactions": "Transactions",
+  "/simulator": "Affordability & EMI",
   "/budgets": "Spend & Invest",
   "/income": "Income & Salary",
   "/expenses": "Bills & Expenses",
