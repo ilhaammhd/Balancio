@@ -13,20 +13,21 @@ import type { AIMessage, AIStatus } from "@/lib/types";
 import { cn, formatCurrency } from "@/lib/utils";
 
 const QUICK_PROMPTS = [
+  { label: "Health Score", prompt: "What is my financial health score and how can I save more?" },
   {
     label: "Spend & Invest",
     prompt:
       "Analyse my spending, recommend monthly spending limits, and show how I should spend and invest.",
   },
   { label: "This Week", prompt: "How much did I spend this week vs last week?" },
+  { label: "Vs Last Month", prompt: "Compare this month vs last month" },
   { label: "Upcoming Bills", prompt: "What upcoming bills are due?" },
   { label: "10% Savings", prompt: "Am I hitting my 10% monthly savings goal?" },
-  { label: "Afford ₹5,000?", prompt: "Can I afford a purchase of ₹5,000?" },
+  { label: "Afford 15k?", prompt: "Can I afford 15k?" },
   {
     label: "EMI Check",
-    prompt: "Should I buy for ₹30,000 on a 6-month EMI at 12%?",
+    prompt: "Should I buy for 60k on a 12-month EMI at 12%?",
   },
-  { label: "Spent Today", prompt: "How much did I spend today?" },
 ];
 
 export function AIPanel({
@@ -261,16 +262,18 @@ export function AIPanel({
             </ul>
           </div>
         ) : (
-          messages.map((msg) => {
+          messages.map((msg, msgIdx) => {
             const isUser = msg.role === "user";
+            const isLatestAssistant =
+              !isUser && msgIdx === messages.length - 1;
             return (
-              <div
-                key={msg.id}
-                className={cn(
-                  "flex gap-2.5",
-                  isUser ? "justify-end" : "justify-start",
-                )}
-              >
+              <div key={msg.id} className="space-y-1.5">
+                <div
+                  className={cn(
+                    "flex gap-2.5",
+                    isUser ? "justify-end" : "justify-start",
+                  )}
+                >
                 {!isUser && (
                   <BrandLogo size="sm" className="mt-0.5 h-6 w-6 rounded-lg" />
                 )}
@@ -333,6 +336,25 @@ export function AIPanel({
                     <User className="h-3.5 w-3.5" />
                   </div>
                 )}
+                </div>
+
+                {isLatestAssistant &&
+                  msg.suggestions &&
+                  msg.suggestions.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pl-8 pt-0.5">
+                      {msg.suggestions.map((sug) => (
+                        <button
+                          key={sug}
+                          type="button"
+                          disabled={sending}
+                          onClick={() => void sendMessage(sug)}
+                          className="rounded-full border border-border bg-secondary/55 px-2.5 py-1 text-[11px] font-medium text-foreground transition-colors hover:border-primary/50 hover:bg-secondary"
+                        >
+                          {sug} &rarr;
+                        </button>
+                      ))}
+                    </div>
+                  )}
               </div>
             );
           })

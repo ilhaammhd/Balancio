@@ -1650,6 +1650,28 @@ export const onDeviceDb = {
           : null,
         is_protected: true,
       });
+    } else if (action.action_type === "create_commitment") {
+      const dueDay = Math.min(31, Math.max(1, Number(data.due_day || 5)));
+      this.createCommitment({
+        title: String(data.title || "Monthly Bill"),
+        amount: Number(data.amount || 0),
+        category_name: String(data.category_name || "Bills"),
+        due_day: dueDay,
+        next_due_date: String(
+          data.next_due_date || nextOccurrenceForDay(dueDay, todayIsoDate()),
+        ),
+        frequency: String(data.frequency || "monthly"),
+        reserve_in_safe_spend: true,
+        notes: "Added via Balancio AI",
+      });
+    } else if (action.action_type === "set_category_budget") {
+      this.createBudget({
+        category_name: String(data.category_name || "Other"),
+        period_month: String(data.period_month || todayIsoDate().slice(0, 7)),
+        limit_amount: Number(data.limit_amount || 0),
+        alert_threshold_pct: 80,
+        notes: "Set via Balancio AI",
+      });
     }
 
     // Re-load vault because createTransaction/etc saved updates

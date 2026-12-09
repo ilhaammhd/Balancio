@@ -254,7 +254,9 @@ export interface PendingActionPayload {
   action_type:
     | "add_transaction"
     | "create_savings_goal"
-    | "apply_recommended_budgets";
+    | "apply_recommended_budgets"
+    | "create_commitment"
+    | "set_category_budget";
   summary: string;
   data: Record<string, unknown>;
 }
@@ -269,6 +271,7 @@ export interface AIMessage {
   requires_confirmation: boolean;
   confirmation_status: "pending" | "confirmed" | "rejected" | null;
   pending_action: PendingActionPayload | null;
+  suggestions?: string[];
   created_at: string;
 }
 
