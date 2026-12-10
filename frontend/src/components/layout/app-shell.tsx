@@ -25,6 +25,7 @@ import { useFinance } from "@/components/finance/finance-provider";
 import { OnboardingModal } from "@/components/finance/onboarding-modal";
 import { TransactionModal } from "@/components/finance/transaction-modal";
 import { CurvedBottomNav } from "@/components/layout/curved-bottom-nav";
+import { AppLockGate } from "@/components/security/app-lock-gate";
 import { Badge } from "@/components/ui/badge";
 import { BrandLogo } from "@/components/ui/brand-logo";
 import { api } from "@/lib/api";
@@ -436,6 +437,9 @@ function AppShellFrame({ children }: { children: React.ReactNode }) {
             open={onboardingOpen}
             onOpenChange={setOnboardingOpen}
           />
+
+          {/* Quantum-Shield App Lock Gate & Background Privacy Blur */}
+          <AppLockGate />
         </div>
       </div>
     </ShellDrawerContext.Provider>

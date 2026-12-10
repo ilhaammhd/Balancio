@@ -1,6 +1,7 @@
 import { todayIsoDate } from "@/lib/on-device/financial-engine";
 import {
   getOnDeviceAiStatus,
+  hydrateGeminiKeysFromDeviceVault,
   sendOnDeviceAiChat,
 } from "@/lib/on-device/gemini-ai";
 import {
@@ -8,6 +9,13 @@ import {
   hydrateVaultFromIndexedDb,
   onDeviceDb,
 } from "@/lib/on-device/ledger-db";
+import {
+  decryptVaultPayload,
+  encryptVaultPayload,
+  isEncryptedVaultEnvelope,
+  runQuantumCryptoSelfTest,
+  type CryptoSelfTestResult,
+} from "@/lib/security/quantum-vault";
 import type {
   AIConversation,
   AIMessage,
@@ -658,17 +666,42 @@ export const api = {
     recordBackupTimestamp();
   },
 
-  restoreFullBackupJson: async (rawJson: string) => {
+  downloadEncryptedBackupJson: async (passphrase: string) => {
     await hydrateVaultFromIndexedDb();
-    onDeviceDb.importFullBackupJson(rawJson);
+    const plainJson = onDeviceDb.exportFullBackupJson();
+    const encryptedEnvelope = await encryptVaultPayload(plainJson, passphrase);
+    await saveTextFile(
+      encryptedEnvelope,
+      `balancio-quantum-vault-${todayIsoDate()}.json`,
+      "application/json;charset=utf-8",
+      "Balancio Quantum-Shield encrypted backup",
+    );
+    recordBackupTimestamp();
+  },
+
+  restoreFullBackupJson: async (rawJson: string, passphrase?: string) => {
+    await hydrateVaultFromIndexedDb();
+    const env = isEncryptedVaultEnvelope(rawJson);
+    const resolvedJson = env
+      ? await decryptVaultPayload(rawJson, passphrase || "")
+      : rawJson;
+    onDeviceDb.importFullBackupJson(resolvedJson);
     // Persist immediately: callers may reload the page right after restoring.
     flushVault();
     recordBackupTimestamp();
   },
 
+  runSecuritySelfTest: async (): Promise<CryptoSelfTestResult> => {
+    await hydrateVaultFromIndexedDb();
+    await hydrateGeminiKeysFromDeviceVault();
+    const sample = onDeviceDb.exportFullBackupJson();
+    return runQuantumCryptoSelfTest(sample);
+  },
+
   getAiStatus: async (): Promise<AIStatus> => {
     if (isOnDeviceMode()) {
       await hydrateVaultFromIndexedDb();
+      await hydrateGeminiKeysFromDeviceVault();
       return getOnDeviceAiStatus();
     }
     return apiRequest<AIStatus>("/api/v1/ai/status");
@@ -704,6 +737,7 @@ export const api = {
   }> => {
     if (isOnDeviceMode()) {
       await hydrateVaultFromIndexedDb();
+      await hydrateGeminiKeysFromDeviceVault();
       return sendOnDeviceAiChat(payload);
     }
     return apiRequest<{

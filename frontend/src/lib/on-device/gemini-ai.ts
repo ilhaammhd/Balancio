@@ -6,6 +6,11 @@ import {
   todayIsoDate,
 } from "@/lib/on-device/financial-engine";
 import { onDeviceDb } from "@/lib/on-device/ledger-db";
+import {
+  isDeviceSealedSecret,
+  sealSecretForDevice,
+  unsealSecretForDevice,
+} from "@/lib/security/quantum-vault";
 import type {
   AIMessage,
   AIStatus,
@@ -27,16 +32,70 @@ const MODELS = [
 const deadKeys = new Set<string>();
 const cooldownUntil = new Map<string, number>();
 
+let memoryPlainKeys: string | null = null;
+let keyHydrationPromise: Promise<void> | null = null;
+
+/**
+ * Unseals device-encrypted Gemini API keys into RAM using the non-extractable
+ * AES-256-GCM CryptoKey stored in IndexedDB, and upgrades any legacy plaintext
+ * keys in localStorage to `qshield:v1:...` ciphertext automatically.
+ */
+export function hydrateGeminiKeysFromDeviceVault(): Promise<void> {
+  if (typeof window === "undefined") return Promise.resolve();
+  if (keyHydrationPromise) return keyHydrationPromise;
+  keyHydrationPromise = (async () => {
+    const stored = window.localStorage.getItem(GEMINI_KEYS_STORAGE) || "";
+    if (!stored) {
+      if (memoryPlainKeys === null) memoryPlainKeys = "";
+      return;
+    }
+    if (isDeviceSealedSecret(stored)) {
+      const unsealed = await unsealSecretForDevice(stored);
+      if (memoryPlainKeys === null) memoryPlainKeys = unsealed;
+    } else {
+      if (memoryPlainKeys === null) memoryPlainKeys = stored;
+      // Upgrade plaintext -> AES-256-GCM sealed ciphertext at rest
+      const sealed = await sealSecretForDevice(stored);
+      if (sealed && isDeviceSealedSecret(sealed)) {
+        try {
+          window.localStorage.setItem(GEMINI_KEYS_STORAGE, sealed);
+        } catch {
+          // ignore storage quota errors
+        }
+      }
+    }
+  })();
+  return keyHydrationPromise;
+}
+
 export function getStoredGeminiKeysRaw(): string {
   if (typeof window === "undefined") return "";
-  return window.localStorage.getItem(GEMINI_KEYS_STORAGE) || "";
+  if (memoryPlainKeys !== null) return memoryPlainKeys;
+  const raw = window.localStorage.getItem(GEMINI_KEYS_STORAGE) || "";
+  if (isDeviceSealedSecret(raw)) {
+    void hydrateGeminiKeysFromDeviceVault();
+    return "";
+  }
+  return raw;
 }
 
 export function setStoredGeminiKeysRaw(raw: string): void {
   if (typeof window === "undefined") return;
-  window.localStorage.setItem(GEMINI_KEYS_STORAGE, raw.trim());
+  const cleaned = raw.trim();
+  memoryPlainKeys = cleaned;
   deadKeys.clear();
   cooldownUntil.clear();
+  if (!cleaned) {
+    window.localStorage.removeItem(GEMINI_KEYS_STORAGE);
+    return;
+  }
+  void sealSecretForDevice(cleaned).then((sealed) => {
+    try {
+      window.localStorage.setItem(GEMINI_KEYS_STORAGE, sealed);
+    } catch {
+      // ignore quota error
+    }
+  });
 }
 
 export function parseConfiguredGeminiKeys(): string[] {

@@ -8,6 +8,7 @@ import { useFinance } from "@/components/finance/finance-provider";
 import { AppShell } from "@/components/layout/app-shell";
 import { AppUpdaterCard } from "@/components/pwa/app-updater-card";
 import { InstallAppCard } from "@/components/pwa/install-app-card";
+import { QuantumSecurityCard } from "@/components/security/quantum-security-card";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -169,6 +170,8 @@ export default function SettingsPage() {
 
         <div className="space-y-4">
           <AppUpdaterCard triggerCheckCounter={updateCheckClicks} />
+
+          <QuantumSecurityCard />
 
           <Card>
             <CardHeader>

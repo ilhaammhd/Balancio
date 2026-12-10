@@ -23,9 +23,11 @@ import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import {
   getStoredGeminiKeysRaw,
+  hydrateGeminiKeysFromDeviceVault,
   parseConfiguredGeminiKeys,
   setStoredGeminiKeysRaw,
 } from "@/lib/on-device/gemini-ai";
+import { isEncryptedVaultEnvelope } from "@/lib/security/quantum-vault";
 
 export function InstallAppCard({
   onKeysUpdated,
@@ -39,8 +41,10 @@ export function InstallAppCard({
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
 
   React.useEffect(() => {
-    setKeysInput(getStoredGeminiKeysRaw());
-    setKeyCount(parseConfiguredGeminiKeys().length);
+    void hydrateGeminiKeysFromDeviceVault().then(() => {
+      setKeysInput(getStoredGeminiKeysRaw());
+      setKeyCount(parseConfiguredGeminiKeys().length);
+    });
   }, []);
 
   function handleSaveKeys(e: React.FormEvent) {
@@ -62,6 +66,12 @@ export function InstallAppCard({
     if (!file) return;
     try {
       const text = await file.text();
+      if (isEncryptedVaultEnvelope(text)) {
+        setNotice(
+          "Encrypted Quantum-Shield backup detected — enter its passphrase in Quantum-Shield Security above and tap Decrypt & Restore.",
+        );
+        return;
+      }
       await api.restoreFullBackupJson(text);
       notifyDataMutated();
       setNotice("Phone backup restored successfully.");
