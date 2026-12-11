@@ -2,6 +2,7 @@ import {
   addDaysIso,
   advanceCommitmentDueDate,
   calculateFinancialSnapshot,
+  computeWalletSummaries,
   fromCents,
   generateSpendingAndInvestmentPlan,
   makeIsoDate,
@@ -29,6 +30,10 @@ import type {
   SavingsGoal,
   SmartFinancialPlan,
   Transaction,
+  WalletAccount,
+  WalletKind,
+  WalletSummaryItem,
+  WalletTransfer,
 } from "@/lib/types";
 
 const STORAGE_KEY = "balancio_vault_v1";
@@ -47,6 +52,8 @@ export interface OnDeviceVault {
   savings_goals: SavingsGoal[];
   savings_contributions: SavingsContribution[];
   peer_debts: PeerDebt[];
+  wallets: WalletAccount[];
+  wallet_transfers: WalletTransfer[];
   ai_conversations: AIConversation[];
   ai_messages: AIMessage[];
 }
@@ -112,6 +119,8 @@ function createInitialVault(): OnDeviceVault {
     savings_goals: [],
     savings_contributions: [],
     peer_debts: [],
+    wallets: [],
+    wallet_transfers: [],
     ai_conversations: [],
     ai_messages: [],
   };
@@ -233,6 +242,8 @@ export function hydrateVaultFromIndexedDb(): Promise<void> {
       const parsed = JSON.parse(stored) as OnDeviceVault;
       if (parsed && typeof parsed === "object" && parsed.profile) {
         if (!Array.isArray(parsed.peer_debts)) parsed.peer_debts = [];
+        if (!Array.isArray(parsed.wallets)) parsed.wallets = [];
+        if (!Array.isArray(parsed.wallet_transfers)) parsed.wallet_transfers = [];
         memoryVault = parsed;
         try {
           window.localStorage.setItem(STORAGE_KEY, stored);
@@ -263,6 +274,8 @@ export function loadVault(): OnDeviceVault {
       const parsed = JSON.parse(raw) as OnDeviceVault;
       if (parsed && typeof parsed === "object" && parsed.profile) {
         if (!Array.isArray(parsed.peer_debts)) parsed.peer_debts = [];
+        if (!Array.isArray(parsed.wallets)) parsed.wallets = [];
+        if (!Array.isArray(parsed.wallet_transfers)) parsed.wallet_transfers = [];
         memoryVault = parsed;
         return parsed;
       }
@@ -402,10 +415,184 @@ function seedDemoPeerDebts(vault: OnDeviceVault): void {
   );
 }
 
+function ensureModeWallets(vault: OnDeviceVault, isDemo: boolean): WalletAccount[] {
+  if (!Array.isArray(vault.wallets)) vault.wallets = [];
+  if (!Array.isArray(vault.wallet_transfers)) vault.wallet_transfers = [];
+  const existing = vault.wallets.filter((w) => w.is_demo === isDemo);
+  if (existing.length > 0) return existing;
+
+  const nowIso = new Date().toISOString();
+  if (isDemo) {
+    const demoWallets: WalletAccount[] = [
+      {
+        id: uid(),
+        name: "Primary Bank / UPI",
+        kind: "bank",
+        opening_balance: "22000.00",
+        credit_limit: null,
+        due_day: null,
+        is_default: true,
+        is_demo: true,
+        created_at: nowIso,
+      },
+      {
+        id: uid(),
+        name: "Cash Wallet",
+        kind: "cash",
+        opening_balance: "2500.00",
+        credit_limit: null,
+        due_day: null,
+        is_default: false,
+        is_demo: true,
+        created_at: nowIso,
+      },
+      {
+        id: uid(),
+        name: "Credit Card",
+        kind: "credit_card",
+        opening_balance: "0.00",
+        credit_limit: "75000.00",
+        due_day: 5,
+        is_default: false,
+        is_demo: true,
+        created_at: nowIso,
+      },
+    ];
+    vault.wallets.push(...demoWallets);
+    return demoWallets;
+  }
+
+  const realWallets: WalletAccount[] = [
+    {
+      id: uid(),
+      name: "Primary Bank / UPI",
+      kind: "bank",
+      opening_balance: vault.profile.starting_balance || "0.00",
+      credit_limit: null,
+      due_day: null,
+      is_default: true,
+      is_demo: false,
+      created_at: nowIso,
+    },
+    {
+      id: uid(),
+      name: "Cash Wallet",
+      kind: "cash",
+      opening_balance: "0.00",
+      credit_limit: null,
+      due_day: null,
+      is_default: false,
+      is_demo: false,
+      created_at: nowIso,
+    },
+    {
+      id: uid(),
+      name: "Credit Card",
+      kind: "credit_card",
+      opening_balance: "0.00",
+      credit_limit: "50000.00",
+      due_day: 5,
+      is_default: false,
+      is_demo: false,
+      created_at: nowIso,
+    },
+  ];
+  vault.wallets.push(...realWallets);
+  return realWallets;
+}
+
+function syncStartingBalanceFromWallets(vault: OnDeviceVault, isDemo: boolean): void {
+  const modeWallets = ensureModeWallets(vault, isDemo);
+  let netCents = 0;
+  for (const w of modeWallets) {
+    const c = toCents(w.opening_balance);
+    if (w.kind === "credit_card") netCents -= c;
+    else netCents += c;
+  }
+  if (isDemo) {
+    vault.demo_starting_balance = fromCents(netCents);
+  } else {
+    vault.profile.starting_balance = fromCents(netCents);
+  }
+}
+
+function syncDefaultWalletFromStartingBalance(
+  vault: OnDeviceVault,
+  isDemo: boolean,
+  targetStartingCents: number,
+): void {
+  const modeWallets = ensureModeWallets(vault, isDemo);
+  const def =
+    modeWallets.find((w) => w.is_default && w.kind !== "credit_card") ||
+    modeWallets.find((w) => w.kind !== "credit_card") ||
+    modeWallets[0];
+  if (!def) return;
+  let otherNet = 0;
+  for (const w of modeWallets) {
+    if (w.id === def.id) continue;
+    const c = toCents(w.opening_balance);
+    if (w.kind === "credit_card") otherNet -= c;
+    else otherNet += c;
+  }
+  def.opening_balance = fromCents(
+    def.kind === "credit_card"
+      ? otherNet - targetStartingCents
+      : targetStartingCents - otherNet,
+  );
+}
+
+function resolveWalletForMode(
+  vault: OnDeviceVault,
+  isDemo: boolean,
+  walletIdOrName?: string | null,
+): WalletAccount {
+  const modeWallets = ensureModeWallets(vault, isDemo);
+  if (walletIdOrName) {
+    const q = walletIdOrName.trim().toLowerCase();
+    const byId = modeWallets.find((w) => w.id === walletIdOrName);
+    if (byId) return byId;
+    const byName = modeWallets.find((w) => w.name.toLowerCase() === q);
+    if (byName) return byName;
+    if (/\bcredit\s*card|\bcc\b|\bcard\b/i.test(q)) {
+      const cc = modeWallets.find((w) => w.kind === "credit_card");
+      if (cc) return cc;
+    }
+    if (/\bcash\b/i.test(q)) {
+      const cash = modeWallets.find((w) => w.kind === "cash");
+      if (cash) return cash;
+    }
+  }
+  return (
+    modeWallets.find((w) => w.is_default && w.kind !== "credit_card") ||
+    modeWallets.find((w) => w.kind !== "credit_card") ||
+    modeWallets[0]
+  );
+}
+
 function seedDemoRecords(vault: OnDeviceVault): void {
   seedDemoPeerDebts(vault);
+  const demoWallets = ensureModeWallets(vault, true);
+  const bankW = demoWallets.find((w) => w.kind === "bank") || demoWallets[0];
+  const cashW = demoWallets.find((w) => w.kind === "cash") || bankW;
+  const cardW = demoWallets.find((w) => w.kind === "credit_card") || bankW;
   const hasDemo = vault.transactions.some((t) => t.is_demo);
-  if (hasDemo) return;
+  if (hasDemo) {
+    // Backfill wallet tags on existing demo transactions if missing
+    for (const tx of vault.transactions) {
+      if (!tx.is_demo || tx.wallet_id) continue;
+      if (tx.category_name === "Shopping") {
+        tx.wallet_id = cardW.id;
+        tx.wallet_name = cardW.name;
+      } else if (tx.category_name === "Travel") {
+        tx.wallet_id = cashW.id;
+        tx.wallet_name = cashW.name;
+      } else {
+        tx.wallet_id = bankW.id;
+        tx.wallet_name = bankW.name;
+      }
+    }
+    return;
+  }
 
   const today = todayIsoDate();
   const pm = today.slice(0, 7);
@@ -485,7 +672,17 @@ function seedDemoRecords(vault: OnDeviceVault): void {
     },
   ];
 
-  vault.transactions.push(...demoTxs);
+  vault.transactions.push(
+    ...demoTxs.map((tx) => {
+      if (tx.category_name === "Shopping") {
+        return { ...tx, wallet_id: cardW.id, wallet_name: cardW.name };
+      }
+      if (tx.category_name === "Travel") {
+        return { ...tx, wallet_id: cashW.id, wallet_name: cashW.name };
+      }
+      return { ...tx, wallet_id: bankW.id, wallet_name: bankW.name };
+    }),
+  );
   vault.income_records.push({
     id: uid(),
     source_name: "Primary Salary",
@@ -593,6 +790,8 @@ function clearDemoRecords(vault: OnDeviceVault): void {
   vault.savings_goals = vault.savings_goals.filter((x) => !x.is_demo);
   vault.savings_contributions = vault.savings_contributions.filter((x) => !x.is_demo);
   vault.peer_debts = (vault.peer_debts || []).filter((x) => !x.is_demo);
+  vault.wallets = (vault.wallets || []).filter((x) => !x.is_demo);
+  vault.wallet_transfers = (vault.wallet_transfers || []).filter((x) => !x.is_demo);
   vault.demo_starting_balance = "24500.00";
 }
 
@@ -645,6 +844,10 @@ function buildActiveSnapshot(vault: OnDeviceVault, month?: string) {
   if (isDemo) {
     seedDemoPeerDebts(vault);
   }
+  const wallets = ensureModeWallets(vault, isDemo);
+  const walletTransfers = (vault.wallet_transfers || []).filter(
+    (x) => x.is_demo === isDemo,
+  );
   const profile = activeProfileView(vault);
   const txs = vault.transactions.filter((x) => x.is_demo === isDemo);
   const commitments = vault.commitments.filter((x) => x.is_demo === isDemo);
@@ -659,6 +862,14 @@ function buildActiveSnapshot(vault: OnDeviceVault, month?: string) {
   const peerDebts = sortPeerDebts(
     (vault.peer_debts || []).filter((x) => x.is_demo === isDemo),
   );
+  const walletRollup = computeWalletSummaries({
+    profile,
+    wallets,
+    walletTransfers,
+    transactions: txs,
+    peerDebts,
+    periodMonthStr: month,
+  });
   const snapshot = calculateFinancialSnapshot({
     profile,
     transactions: txs,
@@ -667,9 +878,23 @@ function buildActiveSnapshot(vault: OnDeviceVault, month?: string) {
     savingsGoals: goals,
     savingsContributions: contribs,
     peerDebts,
+    wallets,
+    walletTransfers,
     periodMonthStr: month,
   });
-  return { profile, txs, commitments, budgets, goals, contribs, peerDebts, snapshot };
+  return {
+    profile,
+    txs,
+    commitments,
+    budgets,
+    goals,
+    contribs,
+    peerDebts,
+    wallets,
+    walletTransfers,
+    walletSummaries: walletRollup.summaries,
+    snapshot,
+  };
 }
 
 function compareTxDesc(a: Transaction, b: Transaction): number {
@@ -701,7 +926,7 @@ function pickTopRecentTransactions(txs: Transaction[], k = 8): Transaction[] {
 
 function buildDashboard(vault: OnDeviceVault, month: string | undefined, aiConfigured: boolean) {
   const built = buildActiveSnapshot(vault, month);
-  const { profile, txs, commitments, goals, peerDebts, snapshot } = built;
+  const { profile, txs, commitments, goals, peerDebts, walletSummaries, snapshot } = built;
 
   const recentTransactions = pickTopRecentTransactions(txs, 8);
 
@@ -714,6 +939,7 @@ function buildDashboard(vault: OnDeviceVault, month: string | undefined, aiConfi
     vault.profile.onboarding_completed ||
     vault.transactions.some((x) => !x.is_demo) ||
     (vault.peer_debts || []).some((x) => !x.is_demo) ||
+    (vault.wallet_transfers || []).some((x) => !x.is_demo) ||
     toCents(vault.profile.starting_balance) !== 0;
 
   const dash: DashboardData = {
@@ -723,6 +949,7 @@ function buildDashboard(vault: OnDeviceVault, month: string | undefined, aiConfi
     upcoming_commitments: upcomingCommitments,
     savings_goals: goals,
     peer_debts: peerDebts,
+    wallet_summaries: walletSummaries,
     has_real_records: hasRealRecords,
     ai_configured: aiConfigured,
   };
@@ -738,6 +965,8 @@ const BACKUP_ARRAY_KEYS = [
   "savings_goals",
   "savings_contributions",
   "peer_debts",
+  "wallets",
+  "wallet_transfers",
   "ai_conversations",
   "ai_messages",
 ] as const;
@@ -803,11 +1032,14 @@ export const onDeviceDb = {
     if (payload.salary_day !== undefined) p.salary_day = payload.salary_day;
     if (payload.next_payday !== undefined) p.next_payday = payload.next_payday;
     if (payload.starting_balance !== undefined) {
-      const cleanBal = fromCents(toCents(payload.starting_balance));
+      const cleanCents = toCents(payload.starting_balance);
+      const cleanBal = fromCents(cleanCents);
       if (p.demo_mode_enabled) {
         vault.demo_starting_balance = cleanBal;
+        syncDefaultWalletFromStartingBalance(vault, true, cleanCents);
       } else {
         p.starting_balance = cleanBal;
+        syncDefaultWalletFromStartingBalance(vault, false, cleanCents);
       }
     }
     if (payload.monthly_savings_target !== undefined) {
@@ -838,7 +1070,9 @@ export const onDeviceDb = {
     if (payload.full_name !== undefined) p.full_name = payload.full_name.trim();
     if (payload.currency_code) p.currency_code = payload.currency_code;
     if (payload.currency_symbol) p.currency_symbol = payload.currency_symbol;
-    p.starting_balance = fromCents(toCents(payload.starting_balance ?? 0));
+    const startCents = toCents(payload.starting_balance ?? 0);
+    p.starting_balance = fromCents(startCents);
+    syncDefaultWalletFromStartingBalance(vault, false, startCents);
     p.monthly_income_expected =
       payload.monthly_income_expected !== null &&
       payload.monthly_income_expected !== undefined
@@ -1005,6 +1239,7 @@ export const onDeviceDb = {
     amount: number;
     category_name: string;
     occurred_on: string;
+    wallet_id?: string | null;
     merchant?: string;
     notes?: string;
     source?: string;
@@ -1013,6 +1248,7 @@ export const onDeviceDb = {
     const isDemo = vault.profile.demo_mode_enabled;
     const p = activeProfileView(vault);
     const cat = resolveCategory(vault, payload.category_name);
+    const wallet = resolveWalletForMode(vault, isDemo, payload.wallet_id);
 
     const tx: Transaction = {
       id: uid(),
@@ -1021,6 +1257,8 @@ export const onDeviceDb = {
       currency_code: p.currency_code,
       category_id: cat.category_id,
       category_name: cat.category_name,
+      wallet_id: wallet.id,
+      wallet_name: wallet.name,
       occurred_on: (payload.occurred_on || todayIsoDate()).slice(0, 10),
       merchant: payload.merchant?.trim() || null,
       notes: payload.notes?.trim() || null,
@@ -1041,6 +1279,7 @@ export const onDeviceDb = {
       amount: number;
       category_name: string;
       occurred_on: string;
+      wallet_id: string | null;
       merchant: string;
       notes: string;
     }>,
@@ -1055,6 +1294,11 @@ export const onDeviceDb = {
       const cat = resolveCategory(vault, payload.category_name);
       tx.category_name = cat.category_name;
       tx.category_id = cat.category_id;
+    }
+    if (payload.wallet_id !== undefined) {
+      const w = resolveWalletForMode(vault, tx.is_demo, payload.wallet_id);
+      tx.wallet_id = w.id;
+      tx.wallet_name = w.name;
     }
     if (payload.occurred_on !== undefined)
       tx.occurred_on = payload.occurred_on.slice(0, 10);
@@ -1708,6 +1952,203 @@ export const onDeviceDb = {
     saveVault(vault);
   },
 
+  listWallets(): WalletAccount[] {
+    const vault = loadVault();
+    const isDemo = vault.profile.demo_mode_enabled;
+    return ensureModeWallets(vault, isDemo).map((w) => ({ ...w }));
+  },
+
+  getWalletsOverview(month?: string): {
+    summaries: WalletSummaryItem[];
+    transfers: WalletTransfer[];
+    liquid_cash_balance: string;
+    credit_card_due_total: string;
+    net_available_balance: string;
+  } {
+    const vault = loadVault();
+    const built = buildActiveSnapshot(vault, month);
+    const transfers = [...built.walletTransfers]
+      .sort((a, b) => {
+        if (b.transferred_on !== a.transferred_on) {
+          return b.transferred_on.localeCompare(a.transferred_on);
+        }
+        return b.created_at.localeCompare(a.created_at);
+      })
+      .map((t) => ({ ...t }));
+    return {
+      summaries: built.walletSummaries,
+      transfers,
+      liquid_cash_balance:
+        built.snapshot.liquid_cash_balance || built.snapshot.available_balance,
+      credit_card_due_total: built.snapshot.credit_card_due_total || "0.00",
+      net_available_balance: built.snapshot.available_balance,
+    };
+  },
+
+  createWallet(payload: {
+    name: string;
+    kind: WalletKind;
+    opening_balance?: number;
+    credit_limit?: number | null;
+    due_day?: number | null;
+    is_default?: boolean;
+  }): WalletAccount {
+    const vault = loadVault();
+    const isDemo = vault.profile.demo_mode_enabled;
+    const modeWallets = ensureModeWallets(vault, isDemo);
+    const cleanName = payload.name.trim();
+    if (!cleanName) throw new Error("Account / wallet name is required.");
+    if (
+      modeWallets.some((w) => w.name.toLowerCase() === cleanName.toLowerCase())
+    ) {
+      throw new Error(`Account "${cleanName}" already exists.`);
+    }
+    const makeDefault = Boolean(payload.is_default && payload.kind !== "credit_card");
+    if (makeDefault) {
+      for (const w of modeWallets) w.is_default = false;
+    }
+    const created: WalletAccount = {
+      id: uid(),
+      name: cleanName,
+      kind: payload.kind,
+      opening_balance: fromCents(toCents(payload.opening_balance ?? 0)),
+      credit_limit:
+        payload.kind === "credit_card" &&
+        payload.credit_limit !== null &&
+        payload.credit_limit !== undefined
+          ? fromCents(Math.max(0, toCents(payload.credit_limit)))
+          : null,
+      due_day:
+        payload.kind === "credit_card" && payload.due_day
+          ? Math.min(31, Math.max(1, Math.round(payload.due_day)))
+          : null,
+      is_default: makeDefault,
+      is_demo: isDemo,
+      created_at: new Date().toISOString(),
+    };
+    vault.wallets.push(created);
+    syncStartingBalanceFromWallets(vault, isDemo);
+    if (!isDemo) vault.profile.onboarding_completed = true;
+    saveVault(vault);
+    return { ...created };
+  },
+
+  updateWallet(
+    id: string,
+    payload: Partial<{
+      name: string;
+      opening_balance: number;
+      credit_limit: number | null;
+      due_day: number | null;
+      is_default: boolean;
+    }>,
+  ): WalletAccount {
+    const vault = loadVault();
+    const isDemo = vault.profile.demo_mode_enabled;
+    const modeWallets = ensureModeWallets(vault, isDemo);
+    const w = modeWallets.find((x) => x.id === id);
+    if (!w) throw new Error("Wallet account not found.");
+    if (payload.name !== undefined && payload.name.trim()) {
+      w.name = payload.name.trim();
+      for (const tx of vault.transactions) {
+        if (tx.wallet_id === w.id) tx.wallet_name = w.name;
+      }
+    }
+    if (payload.opening_balance !== undefined) {
+      w.opening_balance = fromCents(toCents(payload.opening_balance));
+    }
+    if (w.kind === "credit_card") {
+      if (payload.credit_limit !== undefined) {
+        w.credit_limit =
+          payload.credit_limit !== null && payload.credit_limit > 0
+            ? fromCents(toCents(payload.credit_limit))
+            : null;
+      }
+      if (payload.due_day !== undefined) {
+        w.due_day = payload.due_day
+          ? Math.min(31, Math.max(1, Math.round(payload.due_day)))
+          : null;
+      }
+    }
+    if (payload.is_default && w.kind !== "credit_card") {
+      for (const other of modeWallets) other.is_default = other.id === w.id;
+    }
+    syncStartingBalanceFromWallets(vault, isDemo);
+    saveVault(vault);
+    return { ...w };
+  },
+
+  deleteWallet(id: string): void {
+    const vault = loadVault();
+    const isDemo = vault.profile.demo_mode_enabled;
+    const modeWallets = ensureModeWallets(vault, isDemo);
+    const target = modeWallets.find((w) => w.id === id);
+    if (!target) return;
+    const remainingNonCredit = modeWallets.filter(
+      (w) => w.id !== id && w.kind !== "credit_card",
+    );
+    if (remainingNonCredit.length === 0) {
+      throw new Error("Keep at least one Bank or Cash account.");
+    }
+    vault.wallets = vault.wallets.filter((w) => w.id !== id);
+    const fallback =
+      remainingNonCredit.find((w) => w.is_default) || remainingNonCredit[0];
+    fallback.is_default = true;
+    for (const tx of vault.transactions) {
+      if (tx.wallet_id === id) {
+        tx.wallet_id = fallback.id;
+        tx.wallet_name = fallback.name;
+      }
+    }
+    vault.wallet_transfers = (vault.wallet_transfers || []).filter(
+      (tr) => tr.from_wallet_id !== id && tr.to_wallet_id !== id,
+    );
+    syncStartingBalanceFromWallets(vault, isDemo);
+    saveVault(vault);
+  },
+
+  createWalletTransfer(payload: {
+    from_wallet_id: string;
+    to_wallet_id: string;
+    amount: number;
+    transferred_on?: string;
+    note?: string;
+  }): WalletTransfer {
+    const vault = loadVault();
+    const isDemo = vault.profile.demo_mode_enabled;
+    const modeWallets = ensureModeWallets(vault, isDemo);
+    const fromW = modeWallets.find((w) => w.id === payload.from_wallet_id);
+    const toW = modeWallets.find((w) => w.id === payload.to_wallet_id);
+    if (!fromW || !toW) throw new Error("Select valid source and destination accounts.");
+    if (fromW.id === toW.id) {
+      throw new Error("Source and destination accounts must be different.");
+    }
+    const amtCents = Math.max(0, toCents(payload.amount));
+    if (amtCents <= 0) throw new Error("Transfer amount must be greater than zero.");
+
+    const transfer: WalletTransfer = {
+      id: uid(),
+      from_wallet_id: fromW.id,
+      to_wallet_id: toW.id,
+      amount: fromCents(amtCents),
+      transferred_on: (payload.transferred_on || todayIsoDate()).slice(0, 10),
+      note: payload.note?.trim() || null,
+      is_demo: isDemo,
+      created_at: new Date().toISOString(),
+    };
+    vault.wallet_transfers.push(transfer);
+    if (!isDemo) vault.profile.onboarding_completed = true;
+    saveVault(vault);
+    return { ...transfer };
+  },
+
+  deleteWalletTransfer(id: string): void {
+    const vault = loadVault();
+    if (!Array.isArray(vault.wallet_transfers)) return;
+    vault.wallet_transfers = vault.wallet_transfers.filter((t) => t.id !== id);
+    saveVault(vault);
+  },
+
   getDashboard(month?: string, aiConfigured = false): DashboardData {
     return buildDashboard(loadVault(), month, aiConfigured).dash;
   },
@@ -1724,6 +2165,7 @@ export const onDeviceDb = {
     dash: DashboardData;
     txs: Transaction[];
     peerDebts: PeerDebt[];
+    walletSummaries: WalletSummaryItem[];
     categories: Category[];
     getPlan: () => SmartFinancialPlan;
   } {
@@ -1734,6 +2176,7 @@ export const onDeviceDb = {
       dash,
       txs: built.txs,
       peerDebts: built.peerDebts,
+      walletSummaries: built.walletSummaries,
       categories: vault.categories,
       getPlan: () => {
         if (!cachedPlan) {
@@ -1968,6 +2411,7 @@ export const onDeviceDb = {
         amount: Number(data.amount || 0),
         category_name: String(data.category_name || "Other"),
         occurred_on: String(data.occurred_on || todayIsoDate()),
+        wallet_id: data.wallet_id ? String(data.wallet_id) : undefined,
         merchant: data.merchant ? String(data.merchant) : undefined,
         notes: data.notes ? String(data.notes) : "Added via Balancio AI",
         source: "ai_confirmed",
@@ -2020,6 +2464,14 @@ export const onDeviceDb = {
           typeof data.affect_cash_balance === "boolean"
             ? data.affect_cash_balance
             : dir === "lent",
+      });
+    } else if (action.action_type === "transfer_wallet") {
+      this.createWalletTransfer({
+        from_wallet_id: String(data.from_wallet_id || ""),
+        to_wallet_id: String(data.to_wallet_id || ""),
+        amount: Number(data.amount || 0),
+        transferred_on: String(data.transferred_on || todayIsoDate()),
+        note: data.note ? String(data.note) : "Transfer via Balancio AI",
       });
     }
 

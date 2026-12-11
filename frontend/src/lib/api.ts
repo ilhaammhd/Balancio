@@ -33,6 +33,10 @@ import type {
   SavingsGoal,
   SmartFinancialPlan,
   Transaction,
+  WalletAccount,
+  WalletKind,
+  WalletSummaryItem,
+  WalletTransfer,
 } from "@/lib/types";
 
 export interface BackendHealth {
@@ -369,6 +373,7 @@ export const api = {
     amount: number;
     category_name: string;
     occurred_on: string;
+    wallet_id?: string | null;
     merchant?: string;
     notes?: string;
   }): Promise<Transaction> => {
@@ -389,6 +394,7 @@ export const api = {
       amount: number;
       category_name: string;
       occurred_on: string;
+      wallet_id: string | null;
       merchant: string;
       notes: string;
     }>,
@@ -674,6 +680,71 @@ export const api = {
   deletePeerDebt: async (id: string): Promise<void> => {
     await hydrateVaultFromIndexedDb();
     onDeviceDb.deletePeerDebt(id);
+  },
+
+  listWallets: async (): Promise<WalletAccount[]> => {
+    await hydrateVaultFromIndexedDb();
+    return onDeviceDb.listWallets();
+  },
+
+  getWalletsOverview: async (
+    month?: string,
+  ): Promise<{
+    summaries: WalletSummaryItem[];
+    transfers: WalletTransfer[];
+    liquid_cash_balance: string;
+    credit_card_due_total: string;
+    net_available_balance: string;
+  }> => {
+    await hydrateVaultFromIndexedDb();
+    return onDeviceDb.getWalletsOverview(month);
+  },
+
+  createWallet: async (payload: {
+    name: string;
+    kind: WalletKind;
+    opening_balance?: number;
+    credit_limit?: number | null;
+    due_day?: number | null;
+    is_default?: boolean;
+  }): Promise<WalletAccount> => {
+    await hydrateVaultFromIndexedDb();
+    return onDeviceDb.createWallet(payload);
+  },
+
+  updateWallet: async (
+    id: string,
+    payload: Partial<{
+      name: string;
+      opening_balance: number;
+      credit_limit: number | null;
+      due_day: number | null;
+      is_default: boolean;
+    }>,
+  ): Promise<WalletAccount> => {
+    await hydrateVaultFromIndexedDb();
+    return onDeviceDb.updateWallet(id, payload);
+  },
+
+  deleteWallet: async (id: string): Promise<void> => {
+    await hydrateVaultFromIndexedDb();
+    onDeviceDb.deleteWallet(id);
+  },
+
+  createWalletTransfer: async (payload: {
+    from_wallet_id: string;
+    to_wallet_id: string;
+    amount: number;
+    transferred_on?: string;
+    note?: string;
+  }): Promise<WalletTransfer> => {
+    await hydrateVaultFromIndexedDb();
+    return onDeviceDb.createWalletTransfer(payload);
+  },
+
+  deleteWalletTransfer: async (id: string): Promise<void> => {
+    await hydrateVaultFromIndexedDb();
+    onDeviceDb.deleteWalletTransfer(id);
   },
 
   getReports: async (months = 6): Promise<ReportsData> => {

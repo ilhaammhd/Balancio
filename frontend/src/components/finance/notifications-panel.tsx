@@ -107,6 +107,43 @@ export function buildNotifications(
     }
   }
 
+  // 3.8. Credit Card utilization (>30%) & upcoming statement due-day alerts
+  const todayDayNum = Number.parseInt(todayIso.slice(8, 10), 10) || 1;
+  for (const ws of dashboard.wallet_summaries || []) {
+    if (ws.wallet.kind !== "credit_card") continue;
+    const dueAmt = Number.parseFloat(ws.current_balance) || 0;
+    if (dueAmt <= 0) continue;
+    const utilNum = ws.utilization_pct ? Number.parseFloat(ws.utilization_pct) : 0;
+    if (utilNum >= 30) {
+      items.push({
+        id: `cc-util-${ws.wallet.id}-${snap.period_month}`,
+        level: utilNum >= 70 ? "critical" : "warning",
+        title: `${ws.wallet.name} at ${ws.utilization_pct}% credit utilization`,
+        detail: `Unpaid card bill is ${formatCurrency(dueAmt, currency)}. Keeping card usage below 30% protects your credit score.`,
+        tag: "Card",
+        href: "/wallets",
+      });
+    } else if (ws.wallet.due_day) {
+      const daysUntilDue =
+        ws.wallet.due_day >= todayDayNum
+          ? ws.wallet.due_day - todayDayNum
+          : 30 - todayDayNum + ws.wallet.due_day;
+      if (daysUntilDue <= 5) {
+        items.push({
+          id: `cc-due-${ws.wallet.id}-${snap.period_month}`,
+          level: daysUntilDue <= 1 ? "warning" : "info",
+          title: `${ws.wallet.name} bill due (${formatCurrency(dueAmt, currency)})`,
+          detail:
+            daysUntilDue === 0
+              ? "Due today — pay from Bank in 1 tap so you avoid card interest."
+              : `Due on the ${ws.wallet.due_day}th (in ~${daysUntilDue} day(s)).`,
+          tag: "Card",
+          href: "/wallets",
+        });
+      }
+    }
+  }
+
   // 4. Financial engine insights (savings rule, cashflow health, daily safe spend)
   for (let i = 0; i < (snap.insights || []).length; i += 1) {
     const ins = snap.insights[i];
@@ -185,7 +222,7 @@ export function useNotificationsState(dashboard: DashboardData | null) {
 }
 
 function levelIcon(level: AppNotificationItem["level"], tag: string) {
-  if (tag === "Bill" || tag === "Payday" || tag === "Split") {
+  if (tag === "Bill" || tag === "Payday" || tag === "Split" || tag === "Card") {
     return CalendarClock;
   }
   if (level === "critical") return ShieldAlert;

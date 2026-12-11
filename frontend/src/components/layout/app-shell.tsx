@@ -19,6 +19,7 @@ import {
   Settings,
   SlidersHorizontal,
   Users,
+  Wallet,
   X,
 } from "lucide-react";
 import { AIPanel } from "@/components/ai/ai-panel";
@@ -40,6 +41,7 @@ interface NavItem {
 
 const APP_DRAWER_ITEMS: NavItem[] = [
   { label: "Home", href: "/", icon: LayoutDashboard },
+  { label: "Wallets & Credit Cards", href: "/wallets", icon: Wallet },
   { label: "Transactions", href: "/transactions", icon: ArrowLeftRight },
   { label: "Lend, Borrow & Split", href: "/splits", icon: Users },
   { label: "Can I Afford This? (EMI)", href: "/simulator", icon: Calculator },
@@ -54,6 +56,7 @@ const APP_DRAWER_ITEMS: NavItem[] = [
 ];
 
 const PAGE_TITLES: Record<string, string> = {
+  "/wallets": "Wallets & Cards",
   "/transactions": "Transactions",
   "/splits": "Lend & Split",
   "/simulator": "Affordability & EMI",

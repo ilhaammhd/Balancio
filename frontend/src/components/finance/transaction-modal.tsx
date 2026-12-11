@@ -7,8 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
-import type { Category, Transaction } from "@/lib/types";
-import { localIsoDate } from "@/lib/utils";
+import type { Category, Transaction, WalletAccount } from "@/lib/types";
+import { cn, localIsoDate } from "@/lib/utils";
 
 interface TransactionModalProps {
   open: boolean;
@@ -42,6 +42,8 @@ export function TransactionModal({
 }: TransactionModalProps) {
   const { notifyDataMutated, dashboard, showToast } = useFinance();
   const [categories, setCategories] = React.useState<Category[]>([]);
+  const [wallets, setWallets] = React.useState<WalletAccount[]>([]);
+  const [walletId, setWalletId] = React.useState<string>("");
   const [type, setType] = React.useState<"income" | "expense" | "deduction">(
     defaultType,
   );
@@ -62,6 +64,21 @@ export function TransactionModal({
     void api
       .listCategories()
       .then(setCategories)
+      .catch(() => {});
+    void api
+      .listWallets()
+      .then((ws) => {
+        setWallets(ws);
+        if (editingTx?.wallet_id && ws.some((w) => w.id === editingTx.wallet_id)) {
+          setWalletId(editingTx.wallet_id);
+        } else {
+          const def =
+            ws.find((w) => w.is_default && w.kind !== "credit_card") ||
+            ws.find((w) => w.kind !== "credit_card") ||
+            ws[0];
+          setWalletId(def?.id || "");
+        }
+      })
       .catch(() => {});
 
     if (editingTx) {
@@ -136,6 +153,7 @@ export function TransactionModal({
           amount: numeric,
           category_name: categoryName,
           occurred_on: occurredOn,
+          wallet_id: walletId || null,
           merchant: merchant.trim(),
           notes: notes.trim(),
         });
@@ -146,6 +164,7 @@ export function TransactionModal({
           amount: numeric,
           category_name: categoryName,
           occurred_on: occurredOn,
+          wallet_id: walletId || null,
           merchant: merchant.trim() || undefined,
           notes: notes.trim() || undefined,
         });
@@ -256,6 +275,36 @@ export function TransactionModal({
         </div>
 
         <div className="space-y-3">
+          {wallets.length > 0 && (
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">
+                {type === "income" ? "Deposit Into Account" : "Paid From Account"}
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {wallets
+                  .filter((w) => !(type === "income" && w.kind === "credit_card"))
+                  .map((w) => {
+                    const active = walletId === w.id;
+                    return (
+                      <button
+                        key={w.id}
+                        type="button"
+                        onClick={() => setWalletId(w.id)}
+                        className={cn(
+                          "rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition-colors",
+                          active
+                            ? "border-[#0E3B2E] bg-[#E6EFE9] text-[#0E3B2E] dark:border-white dark:bg-white dark:text-black"
+                            : "border-border bg-card text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {w.name}
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
+
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
               <label className="text-xs font-medium text-muted-foreground">

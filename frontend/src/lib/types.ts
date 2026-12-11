@@ -30,12 +30,49 @@ export interface Transaction {
   currency_code: string;
   category_id: string | null;
   category_name: string;
+  wallet_id?: string | null;
+  wallet_name?: string | null;
   occurred_on: string;
   merchant: string | null;
   notes: string | null;
   source: string;
   is_demo: boolean;
   created_at: string;
+}
+
+export type WalletKind = "bank" | "cash" | "credit_card" | "digital_wallet";
+
+export interface WalletAccount {
+  id: string;
+  name: string;
+  kind: WalletKind;
+  opening_balance: string;
+  credit_limit: string | null;
+  due_day: number | null;
+  is_default: boolean;
+  is_demo: boolean;
+  created_at: string;
+}
+
+export interface WalletTransfer {
+  id: string;
+  from_wallet_id: string;
+  to_wallet_id: string;
+  amount: string;
+  transferred_on: string;
+  note: string | null;
+  is_demo: boolean;
+  created_at: string;
+}
+
+export interface WalletSummaryItem {
+  wallet: WalletAccount;
+  /** Live cash for bank/cash/digital_wallet; live unpaid statement/card debt for credit_card. */
+  current_balance: string;
+  available_credit: string | null;
+  utilization_pct: string | null;
+  monthly_inflow: string;
+  monthly_outflow: string;
 }
 
 export interface IncomeRecord {
@@ -195,6 +232,8 @@ export interface FinancialSnapshot {
   monthly_cashflow_series: { month: string; income: number; expenses: number }[];
   peer_lent_total?: string;
   peer_borrowed_total?: string;
+  liquid_cash_balance?: string;
+  credit_card_due_total?: string;
 }
 
 export interface DashboardData {
@@ -204,6 +243,7 @@ export interface DashboardData {
   upcoming_commitments: Commitment[];
   savings_goals: SavingsGoal[];
   peer_debts?: PeerDebt[];
+  wallet_summaries?: WalletSummaryItem[];
   has_real_records: boolean;
   ai_configured: boolean;
 }
@@ -288,7 +328,8 @@ export interface PendingActionPayload {
     | "apply_recommended_budgets"
     | "create_commitment"
     | "set_category_budget"
-    | "create_peer_debt";
+    | "create_peer_debt"
+    | "transfer_wallet";
   summary: string;
   data: Record<string, unknown>;
 }

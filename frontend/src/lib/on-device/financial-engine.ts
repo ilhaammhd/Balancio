@@ -13,6 +13,9 @@ import type {
   SavingsGoal,
   SmartFinancialPlan,
   Transaction,
+  WalletAccount,
+  WalletSummaryItem,
+  WalletTransfer,
 } from "@/lib/types";
 
 /** Convert numeric/string currency value to exact integer paise/cents. */
@@ -182,6 +185,171 @@ export function advanceCommitmentDueDate(
   return makeIsoDate(ny, nm, dueDay);
 }
 
+export function computeWalletSummaries(params: {
+  profile: Profile;
+  wallets: WalletAccount[];
+  walletTransfers: WalletTransfer[];
+  transactions: Transaction[];
+  peerDebts?: PeerDebt[];
+  asOfDate?: string;
+  periodMonthStr?: string;
+}): {
+  summaries: WalletSummaryItem[];
+  liquidCashCents: number;
+  creditCardDueCents: number;
+} {
+  const {
+    profile,
+    wallets,
+    walletTransfers,
+    transactions,
+    peerDebts = [],
+  } = params;
+  if (wallets.length === 0) {
+    return { summaries: [], liquidCashCents: 0, creditCardDueCents: 0 };
+  }
+  const today = params.asOfDate || todayIsoDate();
+  const { monthStart, monthEnd } = parsePeriodMonth(params.periodMonthStr, today);
+  const cutoff = profile.starting_balance_as_of
+    ? profile.starting_balance_as_of.slice(0, 10)
+    : null;
+
+  const defaultWallet =
+    wallets.find((w) => w.is_default && w.kind !== "credit_card") ||
+    wallets.find((w) => w.kind !== "credit_card") ||
+    wallets[0];
+
+  const stateMap = new Map<
+    string,
+    { wallet: WalletAccount; cents: number; monthIn: number; monthOut: number }
+  >();
+  for (const w of wallets) {
+    stateMap.set(w.id, {
+      wallet: w,
+      cents: toCents(w.opening_balance),
+      monthIn: 0,
+      monthOut: 0,
+    });
+  }
+
+  for (const tx of transactions) {
+    const amt = toCents(tx.amount);
+    if (amt <= 0) continue;
+    const occ = tx.occurred_on.slice(0, 10);
+    const targetId =
+      tx.wallet_id && stateMap.has(tx.wallet_id)
+        ? tx.wallet_id
+        : defaultWallet.id;
+    const st = stateMap.get(targetId);
+    if (!st) continue;
+
+    const isOutflow = tx.type === "expense" || tx.type === "deduction";
+    if (occ >= monthStart && occ <= monthEnd) {
+      if (tx.type === "income") st.monthIn += amt;
+      else if (isOutflow) st.monthOut += amt;
+    }
+
+    if (!cutoff || occ >= cutoff) {
+      if (st.wallet.kind === "credit_card") {
+        // For credit cards, `cents` tracks unpaid card debt owed
+        if (isOutflow) st.cents += amt;
+        else if (tx.type === "income") st.cents -= amt;
+      } else {
+        if (tx.type === "income") st.cents += amt;
+        else if (isOutflow) st.cents -= amt;
+      }
+    }
+  }
+
+  // Attribute cash-backed Lend & Borrow movements to default primary bank/cash wallet
+  const defState = stateMap.get(defaultWallet.id);
+  if (defState && defState.wallet.kind !== "credit_card") {
+    for (const d of peerDebts) {
+      if (!d.affect_cash_balance) continue;
+      const principal = Math.max(0, toCents(d.principal_amount));
+      const settled = Math.max(0, toCents(d.settled_amount));
+      const createdDate = (d.created_on || today).slice(0, 10);
+      const initialSign = d.direction === "lent" ? -1 : 1;
+      if (!cutoff || createdDate >= cutoff) {
+        defState.cents += initialSign * principal;
+      }
+      if (Array.isArray(d.settlements) && d.settlements.length > 0) {
+        for (const s of d.settlements) {
+          const sAmt = Math.max(0, toCents(s.amount));
+          if (sAmt <= 0) continue;
+          const sDate = (s.settled_on || createdDate).slice(0, 10);
+          if (!cutoff || sDate >= cutoff) {
+            defState.cents += -initialSign * sAmt;
+          }
+        }
+      } else if (settled > 0) {
+        const sDate = (d.settled_on || createdDate).slice(0, 10);
+        if (!cutoff || sDate >= cutoff) {
+          defState.cents += -initialSign * settled;
+        }
+      }
+    }
+  }
+
+  // Apply internal wallet transfers & credit card bill payoffs
+  for (const tr of walletTransfers) {
+    const amt = Math.max(0, toCents(tr.amount));
+    if (amt <= 0) continue;
+    const tDate = tr.transferred_on.slice(0, 10);
+    if (cutoff && tDate < cutoff) continue;
+
+    const fromSt = stateMap.get(tr.from_wallet_id);
+    const toSt = stateMap.get(tr.to_wallet_id);
+    if (fromSt) {
+      if (fromSt.wallet.kind === "credit_card") fromSt.cents += amt;
+      else fromSt.cents -= amt;
+    }
+    if (toSt) {
+      if (toSt.wallet.kind === "credit_card") toSt.cents -= amt;
+      else toSt.cents += amt;
+    }
+  }
+
+  let liquidCashCents = 0;
+  let creditCardDueCents = 0;
+  const summaries: WalletSummaryItem[] = [];
+
+  for (const w of wallets) {
+    const st = stateMap.get(w.id)!;
+    if (w.kind === "credit_card") {
+      creditCardDueCents += st.cents;
+      const limitCents = w.credit_limit ? Math.max(0, toCents(w.credit_limit)) : 0;
+      const duePos = Math.max(0, st.cents);
+      const availCredit =
+        limitCents > 0 ? fromCents(Math.max(0, limitCents - duePos)) : null;
+      const utilPct =
+        limitCents > 0
+          ? Math.min(999, (duePos / limitCents) * 100).toFixed(1)
+          : null;
+      summaries.push({
+        wallet: { ...w },
+        current_balance: fromCents(st.cents),
+        available_credit: availCredit,
+        utilization_pct: utilPct,
+        monthly_inflow: fromCents(st.monthIn),
+        monthly_outflow: fromCents(st.monthOut),
+      });
+    } else {
+      liquidCashCents += st.cents;
+      summaries.push({
+        wallet: { ...w },
+        current_balance: fromCents(st.cents),
+        available_credit: null,
+        utilization_pct: null,
+        monthly_inflow: fromCents(st.monthIn),
+        monthly_outflow: fromCents(st.monthOut),
+      });
+    }
+  }
+
+  return { summaries, liquidCashCents, creditCardDueCents };
+}
+
 export function calculateFinancialSnapshot(params: {
   profile: Profile;
   transactions: Transaction[];
@@ -190,6 +358,8 @@ export function calculateFinancialSnapshot(params: {
   savingsGoals: SavingsGoal[];
   savingsContributions: SavingsContribution[];
   peerDebts?: PeerDebt[];
+  wallets?: WalletAccount[];
+  walletTransfers?: WalletTransfer[];
   asOfDate?: string;
   periodMonthStr?: string;
 }): FinancialSnapshot {
@@ -206,6 +376,8 @@ export function calculateFinancialSnapshot(params: {
     savingsGoals,
     savingsContributions,
     peerDebts = [],
+    wallets = [],
+    walletTransfers = [],
   } = params;
 
   const startingBalance = toCents(profile.starting_balance);
@@ -591,6 +763,19 @@ export function calculateFinancialSnapshot(params: {
     }
   }
 
+  const walletRollup =
+    wallets.length > 0
+      ? computeWalletSummaries({
+          profile,
+          wallets,
+          walletTransfers,
+          transactions,
+          peerDebts,
+          asOfDate: today,
+          periodMonthStr: params.periodMonthStr,
+        })
+      : null;
+
   return {
     as_of_date: today,
     period_month: periodMonth,
@@ -629,6 +814,12 @@ export function calculateFinancialSnapshot(params: {
     monthly_cashflow_series: monthlyCashflowSeries,
     peer_lent_total: fromCents(peerLentTotal),
     peer_borrowed_total: fromCents(peerBorrowedTotal),
+    liquid_cash_balance: fromCents(
+      walletRollup ? walletRollup.liquidCashCents : recordedBalance,
+    ),
+    credit_card_due_total: fromCents(
+      walletRollup ? Math.max(0, walletRollup.creditCardDueCents) : 0,
+    ),
   };
 }
 

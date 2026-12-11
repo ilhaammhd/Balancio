@@ -285,6 +285,11 @@ function TransactionsContent() {
                           <p className="font-medium text-foreground">
                             {tx.merchant || tx.category_name}
                           </p>
+                          {tx.wallet_name && (
+                            <p className="text-[10px] font-medium text-muted-foreground">
+                              {tx.wallet_name}
+                            </p>
+                          )}
                           {tx.notes && (
                             <p className="text-[11px] text-muted-foreground">
                               {tx.notes}

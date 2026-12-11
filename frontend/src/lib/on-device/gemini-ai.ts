@@ -20,6 +20,7 @@ import type {
   PendingActionPayload,
   SmartFinancialPlan,
   Transaction,
+  WalletSummaryItem,
 } from "@/lib/types";
 
 const GEMINI_KEYS_STORAGE = "balancio_gemini_keys_v1";
@@ -253,6 +254,10 @@ const RE_PEER_DEBT_ACTION =
   /\b(?:lent|lend|udhaar|borrowed|borrow)\b|\bowes\s+me\b|\bi\s+owe\b|^owe\s+/i;
 const RE_PEER_DEBT_QUERY =
   /\b(?:who\s+owes|owes\s+me|do\s+i\s+owe|whom?\s+do\s+i\s+owe|owe\s+anyone|udhaar|lent\s+out|money\s+lent|borrowed\s+money|peer\s+debts?|splits?\s+(?:status|summary|tracker|bills?)|lend\s*(?:&|and)\s*(?:borrow|split))\b/i;
+const RE_WALLET_TRANSFER_ACTION =
+  /\b(?:pay\s+(?:off\s+)?(?:my\s+)?credit\s*card|credit\s*card\s+(?:bill\s+)?pay(?:ment|off)|withdraw\s+.*?\bcash\b|\batm\s+withdraw|\btransfer\b.*\b(?:to|from)\b.*\b(?:bank|cash|card|wallet))\b/i;
+const RE_WALLETS_QUERY =
+  /\b(?:wallets?|accounts?\s+balances?|bank\s+(?:vs|and|or)\s+cash|cash\s+in\s+hand|cash\s+wallet|credit\s*card\s+(?:bill|due|balance|limit|utilization|spend|status)|how\s+much\s+(?:cash|in\s+bank|on\s+(?:my\s+)?card))\b/i;
 const RE_IS_INCOME =
   /\b(income|salary|received|got|credited|earned|bonus|freelance|refund|cashback)\b/i;
 const RE_APPLY_BUDGETS =
@@ -427,6 +432,7 @@ interface ChatContext {
   dash: DashboardData;
   txs: Transaction[];
   peerDebts: PeerDebt[];
+  walletSummaries: WalletSummaryItem[];
   categories: Category[];
   getPlan: () => SmartFinancialPlan;
 }
@@ -721,7 +727,52 @@ function tryParseActionProposal(
     }
   }
 
-  // 5. Log an expense or income (supports multi-item "+" addition, "5k"/"1.2L", merchants & relative dates)
+  // 4.8. Wallet Transfer / ATM Cash Withdrawal / Credit Card Bill Payoff
+  if (!RE_IS_QUESTION.test(trimmed) && RE_WALLET_TRANSFER_ACTION.test(trimmed)) {
+    const amounts = extractMoneyAmounts(trimmed);
+    const bankW =
+      ctx.walletSummaries.find((s) => s.wallet.kind === "bank")?.wallet ||
+      ctx.walletSummaries.find((s) => s.wallet.kind !== "credit_card")?.wallet;
+    const cashW = ctx.walletSummaries.find((s) => s.wallet.kind === "cash")?.wallet;
+    const cardSummary = ctx.walletSummaries.find(
+      (s) => s.wallet.kind === "credit_card",
+    );
+    const cardW = cardSummary?.wallet;
+
+    const isCardPayoff = /\bcredit\s*card\b/i.test(trimmed);
+    const isCashToBank = /\bfrom\s+cash\b.*\bto\s+bank\b/i.test(trimmed);
+    const fromW = isCashToBank ? cashW : bankW;
+    const toW = isCardPayoff ? cardW : isCashToBank ? bankW : cashW;
+    const fallbackCardDue = cardSummary
+      ? Math.max(0, Number.parseFloat(cardSummary.current_balance) || 0)
+      : 0;
+    const transferAmt = amounts[0] || (isCardPayoff ? fallbackCardDue : 0);
+
+    if (fromW && toW && fromW.id !== toW.id && transferAmt > 0) {
+      const note = isCardPayoff
+        ? "Credit card bill payoff"
+        : isCashToBank
+          ? "Cash deposit to bank"
+          : "ATM / cash transfer";
+      return {
+        content: `Ready to transfer **${fmtMoney(toCents(transferAmt), sym)}** from **${fromW.name}** to **${toW.name}** *(${isCardPayoff ? "pays down your unpaid credit card bill without double-counting monthly expenses" : "moves funds between wallets without counting as spending"})*.\n\nTap **Confirm & Record** below to save it.`,
+        pendingAction: {
+          action_type: "transfer_wallet",
+          summary: `${fromW.name} -> ${toW.name}: ${fmtMoney(toCents(transferAmt), sym)}`,
+          data: {
+            from_wallet_id: fromW.id,
+            to_wallet_id: toW.id,
+            amount: transferAmt,
+            transferred_on: inferRelativeDate(trimmed, todayIsoDate()),
+            note,
+          },
+        },
+        suggestions: ["Show my wallets & card balance", "Financial health score"],
+      };
+    }
+  }
+
+  // 5. Log an expense or income (supports multi-item "+" addition, "5k"/"1.2L", merchants, wallets & relative dates)
   if (!RE_IS_QUESTION.test(trimmed) && RE_LOG_VERB.test(trimmed)) {
     const amounts = extractMoneyAmounts(trimmed);
     if (amounts.length > 0) {
@@ -736,29 +787,41 @@ function tryParseActionProposal(
         ctx.categories,
         isIncome,
       );
+      const matchedWallet =
+        ctx.walletSummaries.find((s) =>
+          lower.includes(s.wallet.name.toLowerCase()),
+        )?.wallet ||
+        (!isIncome && /\bcredit\s*card|\bon\s+card|\bvia\s+card|\bcc\b/i.test(trimmed)
+          ? ctx.walletSummaries.find((s) => s.wallet.kind === "credit_card")?.wallet
+          : /\b(?:in\s+|via\s+|by\s+|with\s+)?cash\b/i.test(trimmed)
+            ? ctx.walletSummaries.find((s) => s.wallet.kind === "cash")?.wallet
+            : undefined);
+
       const occDate = inferRelativeDate(trimmed, todayIsoDate());
       const merchantText = merchant ? ` (${merchant})` : "";
+      const walletText = matchedWallet ? ` via **${matchedWallet.name}**` : "";
       const sumNote = hasPlusCombo
         ? `Combined items (${amounts.join(" + ")})`
         : undefined;
 
       return {
-        content: `Ready to save **${fmtMoney(toCents(totalAmount), sym)}**${hasPlusCombo ? ` *(${amounts.length} items combined)*` : ""} as ${isIncome ? "income" : "an expense"} under **${categoryName}**${merchantText} on **${formatHumanDate(occDate)}**.\n\nTap **Confirm & Record** below to add it to your ledger.`,
+        content: `Ready to save **${fmtMoney(toCents(totalAmount), sym)}**${hasPlusCombo ? ` *(${amounts.length} items combined)*` : ""} as ${isIncome ? "income" : "an expense"} under **${categoryName}**${merchantText}${walletText} on **${formatHumanDate(occDate)}**.\n\nTap **Confirm & Record** below to add it to your ledger.`,
         pendingAction: {
           action_type: "add_transaction",
-          summary: `Record ${isIncome ? "Income" : "Expense"}: ${fmtMoney(toCents(totalAmount), sym)} (${categoryName})`,
+          summary: `Record ${isIncome ? "Income" : "Expense"}: ${fmtMoney(toCents(totalAmount), sym)} (${categoryName}${matchedWallet ? ` · ${matchedWallet.name}` : ""})`,
           data: {
             type: isIncome ? "income" : "expense",
             amount: totalAmount,
             category_name: categoryName,
             occurred_on: occDate,
+            wallet_id: matchedWallet?.id,
             merchant,
             notes: sumNote,
           },
         },
         suggestions: [
+          "Show my wallets & card balance",
           "How much did I spend today?",
-          `How much did I spend on ${categoryName}?`,
           "Financial health score",
         ],
       };
@@ -1259,6 +1322,35 @@ function buildOfflineAnswer(
     };
   }
 
+  // 8.8. Multi-Account Wallets (Bank + Cash + Credit Card) Summary Query
+  if (RE_WALLETS_QUERY.test(trimmed)) {
+    const liquid = toCents(snap.liquid_cash_balance || snap.available_balance);
+    const ccDue = toCents(snap.credit_card_due_total || "0");
+    const netAvail = toCents(snap.available_balance);
+    const lines = ctx.walletSummaries.map((item) => {
+      const w = item.wallet;
+      const balCents = toCents(item.current_balance);
+      if (w.kind === "credit_card") {
+        const limitTxt = w.credit_limit
+          ? ` / ${fmtMoney(toCents(w.credit_limit), sym)} limit (${item.utilization_pct}% used)`
+          : "";
+        return `- **${w.name}** *(Credit Card)*: **${fmtMoney(Math.max(0, balCents), sym)} unpaid bill**${limitTxt}${w.due_day ? ` — due every ${w.due_day}th` : ""}`;
+      }
+      return `- **${w.name}** *(${w.kind === "cash" ? "Cash" : w.kind === "digital_wallet" ? "Digital Wallet" : "Bank / UPI"})*: **${fmtMoney(balCents, sym)}**`;
+    });
+
+    return {
+      content: `### Multi-Account Wallets (Bank + Cash + Credit Card)\n${lines.join("\n")}\n\n- **Total Liquid Cash (Bank + Cash):** **${fmtMoney(liquid, sym)}**\n- **Unpaid Credit Card Due:** **${fmtMoney(ccDue, sym)}**\n- **Net Spendable Balance:** **${fmtMoney(netAvail, sym)}**`,
+      suggestions: [
+        ccDue > 0
+          ? `Pay credit card bill ${Math.round(ccDue / 100)}`
+          : "Withdraw 1000 cash",
+        "Will my money last until payday?",
+        "Financial health score",
+      ],
+    };
+  }
+
   // 9. Payday Countdown & Runway
   if (RE_PAYDAY_QUERY.test(trimmed)) {
     return {
@@ -1551,6 +1643,7 @@ ${JSON.stringify({
   upcoming_commitments: dash.upcoming_commitments,
   recent_transactions: dash.recent_transactions,
   savings_goals: dash.savings_goals,
+  wallet_summaries: ctx.walletSummaries,
   active_peer_debts: ctx.peerDebts.filter((d) => d.status === "pending"),
   spend_and_invest_plan: plan,
 })}
