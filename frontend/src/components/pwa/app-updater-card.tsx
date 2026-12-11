@@ -4,6 +4,7 @@ import * as React from "react";
 import {
   ArrowDownToLine,
   CheckCircle2,
+  PackageCheck,
   RefreshCw,
   ShieldCheck,
   Smartphone,
@@ -18,12 +19,16 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { Progress } from "@/components/ui/progress";
 import { api } from "@/lib/api";
 import {
   DIRECT_APK_URL,
   checkLatestApkRelease,
   getInstalledBuildInfo,
-  triggerApkDownload,
+  hasNativeInAppUpdater,
+  installCachedApkUpdate,
+  performInAppApkUpdate,
+  type ApkDownloadProgress,
   type RemoteReleaseInfo,
 } from "@/lib/app-updater";
 
@@ -52,11 +57,21 @@ export function AppUpdaterCard({
 }) {
   const { showToast } = useFinance();
   const installed = React.useMemo(() => getInstalledBuildInfo(), []);
+  const [nativeUpdaterReady, setNativeUpdaterReady] = React.useState(false);
 
   const [checking, setChecking] = React.useState(false);
+  const [downloading, setDownloading] = React.useState(false);
   const [backingUpAndUpdating, setBackingUpAndUpdating] = React.useState(false);
+  const [progress, setProgress] = React.useState<ApkDownloadProgress | null>(
+    null,
+  );
+  const [cachedReadyToInstall, setCachedReadyToInstall] = React.useState(false);
   const [release, setRelease] = React.useState<RemoteReleaseInfo | null>(null);
   const [error, setError] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    setNativeUpdaterReady(hasNativeInAppUpdater());
+  }, []);
 
   const runCheck = React.useCallback(
     async (notifyWithToast = false) => {
@@ -96,25 +111,71 @@ export function AppUpdaterCard({
     }
   }, [triggerCheckCounter, runCheck]);
 
-  function handleDirectUpdate() {
-    triggerApkDownload(release?.downloadUrl || DIRECT_APK_URL);
-    showToast("Downloading latest Balancio.apk — tap Install/Update when ready.");
+  async function runInAppDownload() {
+    setDownloading(true);
+    setError(null);
+    setProgress({
+      status: "downloading",
+      percent: 0,
+      downloadedBytes: 0,
+      totalBytes: release?.sizeBytes || 6_100_000,
+    });
+    try {
+      const res = await performInAppApkUpdate(
+        release?.downloadUrl || DIRECT_APK_URL,
+        (p) => setProgress(p),
+      );
+      if (res.mode === "native_installer") {
+        setCachedReadyToInstall(true);
+        if (res.status === "permission_required") {
+          showToast(
+            "Enable 'Allow from Balancio' once — the update installer will open automatically.",
+          );
+        } else {
+          showToast("Update downloaded — tap Update on Android's installer dialog.");
+        }
+      } else {
+        showToast("Downloading latest Balancio.apk...");
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "In-app update download failed.";
+      setError(msg);
+      showToast(msg);
+    } finally {
+      setDownloading(false);
+    }
   }
 
   async function handleBackupThenUpdate() {
     setBackingUpAndUpdating(true);
     try {
       await api.downloadFullBackupJson();
-      triggerApkDownload(release?.downloadUrl || DIRECT_APK_URL);
-      showToast("Backup saved — downloading latest Balancio.apk now.");
     } catch {
-      triggerApkDownload(release?.downloadUrl || DIRECT_APK_URL);
+      // Proceed to update even if user dismissed share dialog
     } finally {
       setBackingUpAndUpdating(false);
+    }
+    await runInAppDownload();
+  }
+
+  async function handleInstallCached() {
+    try {
+      const res = await installCachedApkUpdate();
+      if (res.status === "permission_required") {
+        showToast("Allow installs from Balancio in Settings to finish updating.");
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Could not open package installer.";
+      setError(msg);
+      showToast(msg);
     }
   }
 
   const hasNewUpdate = Boolean(release?.updateAvailable);
+  const pct =
+    progress && progress.percent >= 0 ? Math.min(100, progress.percent) : 0;
 
   return (
     <Card id="app-update-card">
@@ -122,9 +183,14 @@ export function AppUpdaterCard({
         <div className="flex items-center justify-between gap-2">
           <CardTitle className="flex items-center gap-2 text-sm">
             <Smartphone className="h-4 w-4 text-foreground" />
-            <span>App Version &amp; Update</span>
+            <span>App Version &amp; In-App Update</span>
           </CardTitle>
-          {checking ? (
+          {downloading ? (
+            <Badge variant="default" className="gap-1 text-[10px]">
+              <RefreshCw className="h-3 w-3 animate-spin" />
+              <span>{pct > 0 ? `${pct}%` : "Downloading"}</span>
+            </Badge>
+          ) : checking ? (
             <Badge variant="outline" className="gap-1 text-[10px]">
               <RefreshCw className="h-3 w-3 animate-spin" />
               <span>Checking...</span>
@@ -141,7 +207,9 @@ export function AppUpdaterCard({
           ) : null}
         </div>
         <CardDescription>
-          Check for new features and update Balancio directly without hunting for links.
+          {nativeUpdaterReady
+            ? "Downloads directly inside Balancio and opens Android's native installer — never opens a browser."
+            : "Check for new features and install the latest Balancio build in one tap."}
         </CardDescription>
       </CardHeader>
 
@@ -158,17 +226,40 @@ export function AppUpdaterCard({
           </div>
 
           <div className="rounded-[12px] border border-border bg-secondary/35 p-2.5">
-            <p className="text-[10px] text-muted-foreground">Latest APK</p>
+            <p className="text-[10px] text-muted-foreground">Latest Build</p>
             <p className="mt-0.5 truncate font-mono text-xs font-semibold text-foreground">
               {release ? release.versionLabel : checking ? "Checking..." : "Tap Check"}
             </p>
             <p className="mt-0.5 truncate text-[10px] text-muted-foreground">
               {release
                 ? `${formatSizeMb(release.sizeBytes)} • ${formatUpdatedAgo(release.publishedAtIso)}`
-                : "GitHub Release"}
+                : "In-App Direct OTA"}
             </p>
           </div>
         </div>
+
+        {/* Live In-App Download Progress Bar */}
+        {(downloading || (progress && progress.percent === 100)) && progress && (
+          <div className="space-y-1.5 rounded-[12px] border border-border bg-secondary/40 p-2.5">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-semibold text-foreground">
+                {downloading
+                  ? "Downloading inside Balancio..."
+                  : "Update package ready"}
+              </span>
+              <span className="font-mono text-[10px] text-muted-foreground">
+                {progress.downloadedBytes > 0
+                  ? `${formatSizeMb(progress.downloadedBytes)}${
+                      progress.totalBytes > 0
+                        ? ` / ${formatSizeMb(progress.totalBytes)}`
+                        : ""
+                    }`
+                  : `${pct}%`}
+              </span>
+            </div>
+            <Progress value={downloading ? Math.max(4, pct) : 100} className="h-2" />
+          </div>
+        )}
 
         {error && (
           <p className="rounded-[12px] border border-border bg-secondary/50 px-3 py-2 text-[11px] text-muted-foreground">
@@ -181,7 +272,7 @@ export function AppUpdaterCard({
             type="button"
             variant="outline"
             size="sm"
-            disabled={checking}
+            disabled={checking || downloading}
             className="h-10 gap-1.5 rounded-[12px] text-xs"
             onClick={() => void runCheck(true)}
           >
@@ -192,25 +283,47 @@ export function AppUpdaterCard({
           <Button
             type="button"
             size="sm"
+            disabled={downloading}
             className="h-10 gap-1.5 rounded-[12px] text-xs"
-            onClick={handleDirectUpdate}
+            onClick={() => void runInAppDownload()}
           >
             <ArrowDownToLine className="h-3.5 w-3.5" />
-            <span>{hasNewUpdate ? "Update Now" : "Download APK"}</span>
+            <span>
+              {downloading
+                ? pct > 0
+                  ? `Updating ${pct}%`
+                  : "Downloading..."
+                : hasNewUpdate
+                  ? "Update In-App"
+                  : "Reinstall Latest"}
+            </span>
           </Button>
         </div>
 
+        {cachedReadyToInstall && !downloading && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-9 w-full gap-1.5 rounded-[12px] text-xs font-semibold"
+            onClick={() => void handleInstallCached()}
+          >
+            <PackageCheck className="h-3.5 w-3.5" />
+            <span>Open Android Installer Now</span>
+          </Button>
+        )}
+
         <button
           type="button"
-          disabled={backingUpAndUpdating}
+          disabled={backingUpAndUpdating || downloading}
           onClick={() => void handleBackupThenUpdate()}
           className="flex w-full items-center justify-center gap-1.5 rounded-[12px] border border-border bg-secondary/45 px-3 py-2 text-[11px] font-medium text-foreground transition-colors hover:bg-secondary disabled:opacity-50"
         >
           <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
           <span>
             {backingUpAndUpdating
-              ? "Saving backup & opening APK..."
-              : "Backup + Download Latest APK"}
+              ? "Saving backup first..."
+              : "Backup Vault + Update In-App"}
           </span>
         </button>
       </CardContent>

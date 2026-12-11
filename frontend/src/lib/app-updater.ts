@@ -1,3 +1,4 @@
+import { Capacitor, registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 import { flushVault } from "@/lib/on-device/ledger-db";
 
 const GITHUB_RELEASE_API =
@@ -23,6 +24,41 @@ export interface RemoteReleaseInfo {
   updateAvailable: boolean;
 }
 
+export interface ApkDownloadProgress {
+  status: "downloading" | "downloaded" | "installer_launched" | "permission_required";
+  percent: number;
+  downloadedBytes: number;
+  totalBytes: number;
+}
+
+interface NativeInAppUpdaterPlugin {
+  downloadAndInstall(options: {
+    url: string;
+  }): Promise<{ status: "installer_launched" | "permission_required"; fileReady: boolean }>;
+  installDownloadedApk(): Promise<{
+    status: "installer_launched" | "permission_required";
+    fileReady: boolean;
+  }>;
+  addListener(
+    eventName: "downloadProgress",
+    listenerFunc: (progress: ApkDownloadProgress) => void,
+  ): Promise<PluginListenerHandle>;
+}
+
+const InAppUpdater = registerPlugin<NativeInAppUpdaterPlugin>("InAppUpdater");
+
+export function hasNativeInAppUpdater(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return (
+      Capacitor.isNativePlatform() &&
+      Capacitor.isPluginAvailable("InAppUpdater")
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function getInstalledBuildInfo(): InstalledBuildInfo {
   const rawNum = Number.parseInt(
     process.env.NEXT_PUBLIC_BUILD_NUMBER || "0",
@@ -45,7 +81,9 @@ export function getInstalledBuildInfo(): InstalledBuildInfo {
 
 export async function checkLatestApkRelease(): Promise<RemoteReleaseInfo> {
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
-    throw new Error("You are offline. Turn on Wi-Fi or mobile data to check for app updates.");
+    throw new Error(
+      "You are offline. Turn on Wi-Fi or mobile data to check for app updates.",
+    );
   }
 
   const controller = new AbortController();
@@ -127,7 +165,9 @@ export async function checkLatestApkRelease(): Promise<RemoteReleaseInfo> {
     };
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") {
-      throw new Error("Update check timed out. Check your connection and try again.");
+      throw new Error(
+        "Update check timed out. Check your connection and try again.",
+      );
     }
     throw err instanceof Error
       ? err
@@ -138,20 +178,54 @@ export async function checkLatestApkRelease(): Promise<RemoteReleaseInfo> {
 }
 
 /**
- * Flushes all pending on-phone ledger changes first, then hands the fresh APK
- * URL (with cache-buster) to Android's system downloader / browser installer.
+ * Downloads the latest APK directly inside Balancio (zero browser / zero GitHub
+ * page) and opens Android's native system Package Installer dialog.
+ * Falls back to a hidden direct file download only on web / legacy builds.
  */
-export function triggerApkDownload(url: string = DIRECT_APK_URL): void {
+export async function performInAppApkUpdate(
+  url: string = DIRECT_APK_URL,
+  onProgress?: (progress: ApkDownloadProgress) => void,
+): Promise<{
+  mode: "native_installer" | "browser_fallback";
+  status: "installer_launched" | "permission_required" | "downloaded";
+}> {
   flushVault();
-  if (typeof window === "undefined") return;
+  if (typeof window === "undefined") {
+    return { mode: "browser_fallback", status: "downloaded" };
+  }
   const sep = url.includes("?") ? "&" : "?";
   const bustedUrl = `${url}${sep}v=${Date.now()}`;
-  const win = window as Window & {
-    Capacitor?: { isNativePlatform?: () => boolean };
-  };
-  if (win.Capacitor?.isNativePlatform?.()) {
-    window.open(bustedUrl, "_system");
-  } else {
-    window.open(bustedUrl, "_blank", "noopener,noreferrer");
+
+  if (hasNativeInAppUpdater()) {
+    let handle: PluginListenerHandle | null = null;
+    try {
+      if (onProgress) {
+        handle = await InAppUpdater.addListener("downloadProgress", onProgress);
+      }
+      const res = await InAppUpdater.downloadAndInstall({ url: bustedUrl });
+      return { mode: "native_installer", status: res.status };
+    } finally {
+      if (handle) {
+        await handle.remove();
+      }
+    }
   }
+
+  // Fallback for desktop simulator or legacy APK installed before native updater
+  const a = document.createElement("a");
+  a.href = bustedUrl;
+  a.download = "Balancio.apk";
+  a.rel = "noopener noreferrer";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  return { mode: "browser_fallback", status: "downloaded" };
+}
+
+export async function installCachedApkUpdate(): Promise<{
+  status: "installer_launched" | "permission_required";
+}> {
+  flushVault();
+  const res = await InAppUpdater.installDownloadedApk();
+  return { status: res.status };
 }
