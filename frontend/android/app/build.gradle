@@ -15,6 +15,7 @@ android {
     defaultConfig {
         applicationId "com.balancio.app"
         minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 100 + ciBuildNum
         versionName "1.0.${ciBuildNum}"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
@@ -24,9 +25,25 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        release {
+            def ksPath = System.getenv("BALANCIO_KEYSTORE_PATH") ?: "${System.getProperty('user.home')}/.android/balancio-release.keystore"
+            if (file(ksPath).exists()) {
+                storeFile file(ksPath)
+                storePassword System.getenv("BALANCIO_KEYSTORE_PASS") ?: "BalancioRelease2026!"
+                keyAlias System.getenv("BALANCIO_KEY_ALIAS") ?: "balancio_release"
+                keyPassword System.getenv("BALANCIO_KEY_PASS") ?: "BalancioRelease2026!"
+            }
+        }
+    }
     buildTypes {
         release {
-            minifyEnabled true
+            debuggable false
+            minifyEnabled false
+            shrinkResources false
+            if (signingConfigs.release.storeFile != null) {
+                signingConfig signingConfigs.release
+            }
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }

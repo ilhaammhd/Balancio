@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Delete, Fingerprint, Lock, ShieldCheck } from "lucide-react";
 import { BrandLogo } from "@/components/ui/brand-logo";
+import { syncNativeScreenShield } from "@/lib/app-updater";
 import {
   getAppLockConfig,
   getRemainingLockoutSeconds,
@@ -27,6 +28,7 @@ export function AppLockGate() {
   React.useEffect(() => {
     const cfg = getAppLockConfig();
     setConfig(cfg);
+    void syncNativeScreenShield(Boolean(cfg?.privacy_blur_enabled));
     if (cfg?.enabled) {
       setLocked(true);
       setCooldownSec(getRemainingLockoutSeconds());
@@ -35,6 +37,7 @@ export function AppLockGate() {
     const syncConfig = () => {
       const next = getAppLockConfig();
       setConfig(next);
+      void syncNativeScreenShield(Boolean(next?.privacy_blur_enabled));
       if (!next?.enabled) {
         setLocked(false);
         setPinInput("");

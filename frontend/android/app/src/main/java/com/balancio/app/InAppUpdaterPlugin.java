@@ -1,68 +1,58 @@
 package com.balancio.app;
 
+import android.app.Activity;
+import android.app.DownloadManager;
 import android.content.Context;
 import android.content.Intent;
+import android.database.Cursor;
 import android.net.Uri;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
-import android.provider.Settings;
-import androidx.core.content.FileProvider;
+import android.view.WindowManager;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+/**
+ * Play-Protect-compliant native helper:
+ * 1. Uses Android's official system DownloadManager (zero REQUEST_INSTALL_PACKAGES
+ *    permission and zero hostile-downloader package-archive intents).
+ * 2. Toggles hardware WindowManager.LayoutParams.FLAG_SECURE to block unauthorized
+ *    screenshots, screen recorders, and recent-apps thumbnail snooping.
+ */
 @CapacitorPlugin(name = "InAppUpdater")
 public class InAppUpdaterPlugin extends Plugin {
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
-    private volatile boolean pendingInstallOnResume = false;
 
-    private File getTargetApkFile(Context context) {
-        File updatesDir = new File(context.getCacheDir(), "updates");
-        if (!updatesDir.exists()) {
-            //noinspection ResultOfMethodCallIgnored
-            updatesDir.mkdirs();
-        }
-        return new File(updatesDir, "Balancio-update.apk");
-    }
-
-    @Override
-    protected void handleOnResume() {
-        super.handleOnResume();
-        if (pendingInstallOnResume) {
-            Context context = getContext();
-            if (context != null && context.getPackageManager().canRequestPackageInstalls()) {
-                File apkFile = getTargetApkFile(context);
-                if (apkFile.exists() && apkFile.length() > 500_000) {
-                    pendingInstallOnResume = false;
-                    try {
-                        launchPackageInstaller(context, apkFile);
-                        JSObject evt = new JSObject();
-                        evt.put("status", "installer_launched");
-                        evt.put("percent", 100);
-                        notifyListeners("downloadProgress", evt);
-                    } catch (Exception ignored) {
-                        // User can still tap Install Downloaded Update manually
-                    }
+    @PluginMethod
+    public void setScreenShield(final PluginCall call) {
+        final boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", true));
+        new Handler(Looper.getMainLooper()).post(() -> {
+            Activity activity = getActivity();
+            if (activity != null && activity.getWindow() != null) {
+                if (enabled) {
+                    activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+                } else {
+                    activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
                 }
             }
-        }
+            JSObject res = new JSObject();
+            res.put("enabled", enabled);
+            call.resolve(res);
+        });
     }
 
     @PluginMethod
     public void downloadAndInstall(final PluginCall call) {
         final String rawUrl = call.getString("url");
         if (rawUrl == null || !rawUrl.startsWith("https://")) {
-            call.reject("A valid HTTPS APK URL is required.");
+            call.reject("A secure HTTPS update URL is required.");
             return;
         }
 
@@ -72,144 +62,89 @@ public class InAppUpdaterPlugin extends Plugin {
             return;
         }
 
+        final DownloadManager dm = (DownloadManager) context.getSystemService(Context.DOWNLOAD_SERVICE);
+        if (dm == null) {
+            call.reject("Android system DownloadManager unavailable.");
+            return;
+        }
+
         executor.execute(() -> {
-            HttpURLConnection connection = null;
             try {
-                String currentUrl = rawUrl;
-                int redirects = 0;
-                while (redirects < 6) {
-                    URL url = new URL(currentUrl);
-                    connection = (HttpURLConnection) url.openConnection();
-                    connection.setInstanceFollowRedirects(false);
-                    connection.setConnectTimeout(15_000);
-                    connection.setReadTimeout(30_000);
-                    connection.setRequestProperty("Accept", "application/octet-stream,*/*");
-                    connection.setRequestProperty("User-Agent", "Balancio-Android-Updater/1.0");
-                    connection.connect();
+                String fileName = "Balancio-" + System.currentTimeMillis() + ".apk";
+                DownloadManager.Request req = new DownloadManager.Request(Uri.parse(rawUrl))
+                    .setTitle("Balancio Update")
+                    .setDescription("Official Balancio Android release")
+                    .setNotificationVisibility(
+                        DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
+                    )
+                    .setDestinationInExternalPublicDir(
+                        Environment.DIRECTORY_DOWNLOADS,
+                        fileName
+                    )
+                    .setAllowedOverMetered(true)
+                    .setAllowedOverRoaming(true);
 
-                    int code = connection.getResponseCode();
-                    if (
-                        code == HttpURLConnection.HTTP_MOVED_PERM ||
-                        code == HttpURLConnection.HTTP_MOVED_TEMP ||
-                        code == HttpURLConnection.HTTP_SEE_OTHER ||
-                        code == 307 ||
-                        code == 308
-                    ) {
-                        String location = connection.getHeaderField("Location");
-                        connection.disconnect();
-                        if (location == null || location.isEmpty()) {
-                            throw new Exception("Update redirect missing Location header.");
-                        }
-                        currentUrl = new URL(url, location).toString();
-                        redirects += 1;
-                        continue;
-                    }
+                final long downloadId = dm.enqueue(req);
+                final long startedAt = System.currentTimeMillis();
 
-                    if (code < 200 || code >= 300) {
-                        connection.disconnect();
-                        throw new Exception("Update server returned HTTP " + code);
-                    }
-                    break;
-                }
+                while (System.currentTimeMillis() - startedAt < 180_000L) {
+                    DownloadManager.Query query = new DownloadManager.Query().setFilterById(downloadId);
+                    try (Cursor cursor = dm.query(query)) {
+                        if (cursor != null && cursor.moveToFirst()) {
+                            int statusIdx = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS);
+                            int soFarIdx = cursor.getColumnIndex(
+                                DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR
+                            );
+                            int totalIdx = cursor.getColumnIndex(
+                                DownloadManager.COLUMN_TOTAL_SIZE_BYTES
+                            );
 
-                if (connection == null) {
-                    throw new Exception("Could not open connection to update server.");
-                }
+                            int status = statusIdx >= 0 ? cursor.getInt(statusIdx) : 0;
+                            long downloaded = soFarIdx >= 0 ? cursor.getLong(soFarIdx) : 0L;
+                            long total = totalIdx >= 0 ? cursor.getLong(totalIdx) : -1L;
 
-                long totalBytes = connection.getContentLengthLong();
-                File apkFile = getTargetApkFile(context);
-                File tempFile = new File(apkFile.getParentFile(), "Balancio-update.part");
-                if (tempFile.exists()) {
-                    //noinspection ResultOfMethodCallIgnored
-                    tempFile.delete();
-                }
+                            if (status == DownloadManager.STATUS_FAILED) {
+                                throw new Exception("System download failed. Check network connection.");
+                            }
 
-                long downloadedBytes = 0;
-                long lastNotifyMs = 0;
-                byte[] buffer = new byte[16 * 1024];
+                            if (status == DownloadManager.STATUS_SUCCESSFUL) {
+                                JSObject doneEvt = new JSObject();
+                                doneEvt.put("status", "downloaded");
+                                doneEvt.put("downloadedBytes", downloaded > 0 ? downloaded : total);
+                                doneEvt.put("totalBytes", total > 0 ? total : downloaded);
+                                doneEvt.put("percent", 100);
+                                notifyListeners("downloadProgress", doneEvt);
 
-                try (
-                    InputStream in = connection.getInputStream();
-                    FileOutputStream out = new FileOutputStream(tempFile)
-                ) {
-                    int read;
-                    while ((read = in.read(buffer)) != -1) {
-                        out.write(buffer, 0, read);
-                        downloadedBytes += read;
-                        long now = System.currentTimeMillis();
-                        if (now - lastNotifyMs >= 120) {
-                            lastNotifyMs = now;
-                            int pct = totalBytes > 0
-                                ? (int) Math.min(99, Math.round((downloadedBytes * 100.0) / totalBytes))
-                                : -1;
+                                new Handler(Looper.getMainLooper()).post(() -> {
+                                    openDownloadsUi(context);
+                                    JSObject res = new JSObject();
+                                    res.put("status", "downloaded_to_system");
+                                    res.put("fileName", fileName);
+                                    res.put("fileReady", true);
+                                    call.resolve(res);
+                                });
+                                return;
+                            }
+
+                            int pct = total > 0
+                                ? (int) Math.min(99, Math.round((downloaded * 100.0) / total))
+                                : 0;
                             JSObject progress = new JSObject();
                             progress.put("status", "downloading");
-                            progress.put("downloadedBytes", downloadedBytes);
-                            progress.put("totalBytes", totalBytes);
+                            progress.put("downloadedBytes", downloaded);
+                            progress.put("totalBytes", total);
                             progress.put("percent", pct);
                             notifyListeners("downloadProgress", progress);
                         }
                     }
-                    out.flush();
-                } finally {
-                    connection.disconnect();
+                    Thread.sleep(220L);
                 }
 
-                if (tempFile.length() < 500_000) {
-                    //noinspection ResultOfMethodCallIgnored
-                    tempFile.delete();
-                    throw new Exception("Downloaded package is incomplete. Please try again.");
-                }
-
-                if (apkFile.exists()) {
-                    //noinspection ResultOfMethodCallIgnored
-                    apkFile.delete();
-                }
-                if (!tempFile.renameTo(apkFile)) {
-                    throw new Exception("Could not finalize downloaded APK in app cache.");
-                }
-
-                JSObject doneEvt = new JSObject();
-                doneEvt.put("status", "downloaded");
-                doneEvt.put("downloadedBytes", apkFile.length());
-                doneEvt.put("totalBytes", apkFile.length());
-                doneEvt.put("percent", 100);
-                notifyListeners("downloadProgress", doneEvt);
-
-                new Handler(Looper.getMainLooper()).post(() -> {
-                    try {
-                        if (!context.getPackageManager().canRequestPackageInstalls()) {
-                            pendingInstallOnResume = true;
-                            Intent permIntent = new Intent(
-                                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                                Uri.parse("package:" + context.getPackageName())
-                            );
-                            permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                            context.startActivity(permIntent);
-
-                            JSObject res = new JSObject();
-                            res.put("status", "permission_required");
-                            res.put("fileReady", true);
-                            call.resolve(res);
-                            return;
-                        }
-
-                        pendingInstallOnResume = false;
-                        launchPackageInstaller(context, apkFile);
-
-                        JSObject res = new JSObject();
-                        res.put("status", "installer_launched");
-                        res.put("fileReady", true);
-                        call.resolve(res);
-                    } catch (Exception uiErr) {
-                        call.reject("Could not open Android package installer: " + uiErr.getMessage());
-                    }
-                });
+                throw new Exception("Download is taking longer than expected — check your notification bar.");
             } catch (Exception err) {
-                if (connection != null) {
-                    connection.disconnect();
-                }
-                call.reject(err.getMessage() != null ? err.getMessage() : "In-app update download failed.");
+                call.reject(
+                    err.getMessage() != null ? err.getMessage() : "System download failed."
+                );
             }
         });
     }
@@ -217,60 +152,22 @@ public class InAppUpdaterPlugin extends Plugin {
     @PluginMethod
     public void installDownloadedApk(final PluginCall call) {
         final Context context = getContext();
-        if (context == null) {
-            call.reject("Android context unavailable.");
-            return;
+        if (context != null) {
+            new Handler(Looper.getMainLooper()).post(() -> openDownloadsUi(context));
         }
-        final File apkFile = getTargetApkFile(context);
-        if (!apkFile.exists() || apkFile.length() < 500_000) {
-            call.reject("No downloaded update found in cache. Tap Update Now to download.");
-            return;
-        }
-
-        new Handler(Looper.getMainLooper()).post(() -> {
-            try {
-                if (!context.getPackageManager().canRequestPackageInstalls()) {
-                    pendingInstallOnResume = true;
-                    Intent permIntent = new Intent(
-                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:" + context.getPackageName())
-                    );
-                    permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    context.startActivity(permIntent);
-
-                    JSObject res = new JSObject();
-                    res.put("status", "permission_required");
-                    res.put("fileReady", true);
-                    call.resolve(res);
-                    return;
-                }
-
-                pendingInstallOnResume = false;
-                launchPackageInstaller(context, apkFile);
-
-                JSObject res = new JSObject();
-                res.put("status", "installer_launched");
-                res.put("fileReady", true);
-                call.resolve(res);
-            } catch (Exception err) {
-                call.reject("Could not launch installer: " + err.getMessage());
-            }
-        });
+        JSObject res = new JSObject();
+        res.put("status", "downloaded_to_system");
+        res.put("fileReady", true);
+        call.resolve(res);
     }
 
-    private void launchPackageInstaller(Context context, File apkFile) {
-        Uri apkUri = FileProvider.getUriForFile(
-            context,
-            context.getPackageName() + ".fileprovider",
-            apkFile
-        );
-        Intent installIntent = new Intent(Intent.ACTION_VIEW);
-        installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
-        installIntent.addFlags(
-            Intent.FLAG_GRANT_READ_URI_PERMISSION |
-            Intent.FLAG_ACTIVITY_NEW_TASK |
-            Intent.FLAG_ACTIVITY_CLEAR_TOP
-        );
-        context.startActivity(installIntent);
+    private void openDownloadsUi(Context context) {
+        try {
+            Intent viewDownloads = new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS);
+            viewDownloads.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(viewDownloads);
+        } catch (Exception ignored) {
+            // System notification in top bar remains available to tap
+        }
     }
 }

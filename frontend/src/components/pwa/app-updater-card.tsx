@@ -135,13 +135,9 @@ export function AppUpdaterCard({
       );
       if (res.mode === "native_installer") {
         setCachedReadyToInstall(true);
-        if (res.status === "permission_required") {
-          showToast(
-            "Enable 'Allow from Balancio' once — the update installer will open automatically.",
-          );
-        } else {
-          showToast("Update downloaded — tap Update on Android's installer dialog.");
-        }
+        showToast(
+          "Saved to Android Downloads — tap the downloaded Balancio APK to install.",
+        );
       } else {
         showToast("Downloading latest Balancio.apk...");
       }
@@ -357,7 +353,7 @@ export function AppUpdaterCard({
             onClick={() => void handleInstallCached()}
           >
             <PackageCheck className="h-3.5 w-3.5" />
-            <span>Open Android Installer Now</span>
+            <span>Open Android Downloads</span>
           </Button>
         )}
 

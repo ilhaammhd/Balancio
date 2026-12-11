@@ -25,18 +25,28 @@ export interface RemoteReleaseInfo {
 }
 
 export interface ApkDownloadProgress {
-  status: "downloading" | "downloaded" | "installer_launched" | "permission_required";
+  status:
+    | "downloading"
+    | "downloaded"
+    | "downloaded_to_system"
+    | "installer_launched"
+    | "permission_required";
   percent: number;
   downloadedBytes: number;
   totalBytes: number;
 }
 
 interface NativeInAppUpdaterPlugin {
+  setScreenShield(options: { enabled: boolean }): Promise<{ enabled: boolean }>;
   downloadAndInstall(options: {
     url: string;
-  }): Promise<{ status: "installer_launched" | "permission_required"; fileReady: boolean }>;
+  }): Promise<{
+    status: "downloaded_to_system" | "installer_launched" | "permission_required";
+    fileName?: string;
+    fileReady: boolean;
+  }>;
   installDownloadedApk(): Promise<{
-    status: "installer_launched" | "permission_required";
+    status: "downloaded_to_system" | "installer_launched" | "permission_required";
     fileReady: boolean;
   }>;
   addListener(
@@ -46,6 +56,15 @@ interface NativeInAppUpdaterPlugin {
 }
 
 const InAppUpdater = registerPlugin<NativeInAppUpdaterPlugin>("InAppUpdater");
+
+export async function syncNativeScreenShield(enabled: boolean): Promise<void> {
+  if (!hasNativeInAppUpdater()) return;
+  try {
+    await InAppUpdater.setScreenShield({ enabled });
+  } catch {
+    // ignore on older builds
+  }
+}
 
 export function hasNativeInAppUpdater(): boolean {
   if (typeof window === "undefined") return false;
@@ -219,7 +238,11 @@ export async function performInAppApkUpdate(
   onProgress?: (progress: ApkDownloadProgress) => void,
 ): Promise<{
   mode: "native_installer" | "browser_fallback";
-  status: "installer_launched" | "permission_required" | "downloaded";
+  status:
+    | "downloaded_to_system"
+    | "installer_launched"
+    | "permission_required"
+    | "downloaded";
 }> {
   flushVault();
   if (typeof window === "undefined") {
@@ -255,7 +278,10 @@ export async function performInAppApkUpdate(
 }
 
 export async function installCachedApkUpdate(): Promise<{
-  status: "installer_launched" | "permission_required";
+  status:
+    | "downloaded_to_system"
+    | "installer_launched"
+    | "permission_required";
 }> {
   flushVault();
   const res = await InAppUpdater.installDownloadedApk();
