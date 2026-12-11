@@ -1,4 +1,5 @@
 import {
+  addDaysIso,
   advanceCommitmentDueDate,
   calculateFinancialSnapshot,
   fromCents,
@@ -19,6 +20,8 @@ import type {
   DashboardData,
   IncomeRecord,
   MonthlyReportPoint,
+  PeerDebt,
+  PeerDebtSettlement,
   PendingActionPayload,
   Profile,
   ReportsData,
@@ -43,6 +46,7 @@ export interface OnDeviceVault {
   commitments: Commitment[];
   savings_goals: SavingsGoal[];
   savings_contributions: SavingsContribution[];
+  peer_debts: PeerDebt[];
   ai_conversations: AIConversation[];
   ai_messages: AIMessage[];
 }
@@ -107,6 +111,7 @@ function createInitialVault(): OnDeviceVault {
     commitments: [],
     savings_goals: [],
     savings_contributions: [],
+    peer_debts: [],
     ai_conversations: [],
     ai_messages: [],
   };
@@ -227,6 +232,7 @@ export function hydrateVaultFromIndexedDb(): Promise<void> {
     try {
       const parsed = JSON.parse(stored) as OnDeviceVault;
       if (parsed && typeof parsed === "object" && parsed.profile) {
+        if (!Array.isArray(parsed.peer_debts)) parsed.peer_debts = [];
         memoryVault = parsed;
         try {
           window.localStorage.setItem(STORAGE_KEY, stored);
@@ -256,6 +262,7 @@ export function loadVault(): OnDeviceVault {
     try {
       const parsed = JSON.parse(raw) as OnDeviceVault;
       if (parsed && typeof parsed === "object" && parsed.profile) {
+        if (!Array.isArray(parsed.peer_debts)) parsed.peer_debts = [];
         memoryVault = parsed;
         return parsed;
       }
@@ -348,7 +355,55 @@ function activeProfileView(vault: OnDeviceVault): Profile {
   return { ...vault.profile };
 }
 
+function seedDemoPeerDebts(vault: OnDeviceVault): void {
+  if (!Array.isArray(vault.peer_debts)) vault.peer_debts = [];
+  if (vault.peer_debts.some((d) => d.is_demo)) return;
+  const today = todayIsoDate();
+  const nowIso = new Date().toISOString();
+  vault.peer_debts.push(
+    {
+      id: uid(),
+      person_name: "Rahul",
+      direction: "lent",
+      principal_amount: "1200.00",
+      settled_amount: "0.00",
+      remaining_amount: "1200.00",
+      currency_code: "INR",
+      created_on: today,
+      due_date: addDaysIso(today, 2),
+      reason: "Weekend dinner split (1/3)",
+      status: "pending",
+      settled_on: null,
+      affect_cash_balance: true,
+      split_group_id: null,
+      settlements: [],
+      is_demo: true,
+      created_at: nowIso,
+    },
+    {
+      id: uid(),
+      person_name: "Ameen",
+      direction: "borrowed",
+      principal_amount: "500.00",
+      settled_amount: "0.00",
+      remaining_amount: "500.00",
+      currency_code: "INR",
+      created_on: today,
+      due_date: addDaysIso(today, 3),
+      reason: "Airport cab share",
+      status: "pending",
+      settled_on: null,
+      affect_cash_balance: false,
+      split_group_id: null,
+      settlements: [],
+      is_demo: true,
+      created_at: nowIso,
+    },
+  );
+}
+
 function seedDemoRecords(vault: OnDeviceVault): void {
+  seedDemoPeerDebts(vault);
   const hasDemo = vault.transactions.some((t) => t.is_demo);
   if (hasDemo) return;
 
@@ -537,6 +592,7 @@ function clearDemoRecords(vault: OnDeviceVault): void {
   vault.commitments = vault.commitments.filter((x) => !x.is_demo);
   vault.savings_goals = vault.savings_goals.filter((x) => !x.is_demo);
   vault.savings_contributions = vault.savings_contributions.filter((x) => !x.is_demo);
+  vault.peer_debts = (vault.peer_debts || []).filter((x) => !x.is_demo);
   vault.demo_starting_balance = "24500.00";
 }
 
@@ -561,9 +617,34 @@ function resolveCategory(
   };
 }
 
+function sortPeerDebts(items: PeerDebt[]): PeerDebt[] {
+  return [...items]
+    .sort((a, b) => {
+      if (a.status !== b.status) return a.status === "pending" ? -1 : 1;
+      if (a.status === "pending") {
+        if (a.due_date && b.due_date && a.due_date !== b.due_date) {
+          return a.due_date.localeCompare(b.due_date);
+        }
+        if (a.due_date && !b.due_date) return -1;
+        if (!a.due_date && b.due_date) return 1;
+      }
+      if (b.created_on !== a.created_on) return b.created_on.localeCompare(a.created_on);
+      return b.created_at.localeCompare(a.created_at);
+    })
+    .map((d) => ({
+      ...d,
+      settlements: Array.isArray(d.settlements)
+        ? d.settlements.map((s) => ({ ...s }))
+        : [],
+    }));
+}
+
 /** Builds the active-mode (demo vs real) snapshot directly from the vault. */
 function buildActiveSnapshot(vault: OnDeviceVault, month?: string) {
   const isDemo = vault.profile.demo_mode_enabled;
+  if (isDemo) {
+    seedDemoPeerDebts(vault);
+  }
   const profile = activeProfileView(vault);
   const txs = vault.transactions.filter((x) => x.is_demo === isDemo);
   const commitments = vault.commitments.filter((x) => x.is_demo === isDemo);
@@ -575,6 +656,9 @@ function buildActiveSnapshot(vault: OnDeviceVault, month?: string) {
       progress_pct: computeGoalProgressPct(g.current_amount, g.target_amount),
     }));
   const contribs = vault.savings_contributions.filter((x) => x.is_demo === isDemo);
+  const peerDebts = sortPeerDebts(
+    (vault.peer_debts || []).filter((x) => x.is_demo === isDemo),
+  );
   const snapshot = calculateFinancialSnapshot({
     profile,
     transactions: txs,
@@ -582,9 +666,10 @@ function buildActiveSnapshot(vault: OnDeviceVault, month?: string) {
     budgets,
     savingsGoals: goals,
     savingsContributions: contribs,
+    peerDebts,
     periodMonthStr: month,
   });
-  return { profile, txs, commitments, budgets, goals, contribs, snapshot };
+  return { profile, txs, commitments, budgets, goals, contribs, peerDebts, snapshot };
 }
 
 function compareTxDesc(a: Transaction, b: Transaction): number {
@@ -616,7 +701,7 @@ function pickTopRecentTransactions(txs: Transaction[], k = 8): Transaction[] {
 
 function buildDashboard(vault: OnDeviceVault, month: string | undefined, aiConfigured: boolean) {
   const built = buildActiveSnapshot(vault, month);
-  const { profile, txs, commitments, goals, snapshot } = built;
+  const { profile, txs, commitments, goals, peerDebts, snapshot } = built;
 
   const recentTransactions = pickTopRecentTransactions(txs, 8);
 
@@ -628,6 +713,7 @@ function buildDashboard(vault: OnDeviceVault, month: string | undefined, aiConfi
   const hasRealRecords =
     vault.profile.onboarding_completed ||
     vault.transactions.some((x) => !x.is_demo) ||
+    (vault.peer_debts || []).some((x) => !x.is_demo) ||
     toCents(vault.profile.starting_balance) !== 0;
 
   const dash: DashboardData = {
@@ -636,6 +722,7 @@ function buildDashboard(vault: OnDeviceVault, month: string | undefined, aiConfi
     recent_transactions: recentTransactions,
     upcoming_commitments: upcomingCommitments,
     savings_goals: goals,
+    peer_debts: peerDebts,
     has_real_records: hasRealRecords,
     ai_configured: aiConfigured,
   };
@@ -650,6 +737,7 @@ const BACKUP_ARRAY_KEYS = [
   "commitments",
   "savings_goals",
   "savings_contributions",
+  "peer_debts",
   "ai_conversations",
   "ai_messages",
 ] as const;
@@ -1006,6 +1094,15 @@ export const onDeviceDb = {
     vault.commitments = vault.commitments.map((c) =>
       c.last_transaction_id === id ? { ...c, last_transaction_id: null } : c,
     );
+    if (Array.isArray(vault.peer_debts)) {
+      for (const d of vault.peer_debts) {
+        if (Array.isArray(d.settlements)) {
+          d.settlements = d.settlements.map((s) =>
+            s.transaction_id === id ? { ...s, transaction_id: null } : s,
+          );
+        }
+      }
+    }
     vault.transactions = vault.transactions.filter((t) => t.id !== id);
     saveVault(vault);
   },
@@ -1375,6 +1472,242 @@ export const onDeviceDb = {
     return { ...contrib };
   },
 
+  listPeerDebts(): PeerDebt[] {
+    const vault = loadVault();
+    const isDemo = vault.profile.demo_mode_enabled;
+    if (isDemo) seedDemoPeerDebts(vault);
+    return sortPeerDebts(
+      (vault.peer_debts || []).filter((d) => d.is_demo === isDemo),
+    );
+  },
+
+  createPeerDebt(payload: {
+    person_name: string;
+    direction: "lent" | "borrowed";
+    amount: number;
+    created_on?: string;
+    due_date?: string | null;
+    reason?: string;
+    affect_cash_balance?: boolean;
+    split_group_id?: string | null;
+  }): PeerDebt {
+    const vault = loadVault();
+    if (!Array.isArray(vault.peer_debts)) vault.peer_debts = [];
+    const isDemo = vault.profile.demo_mode_enabled;
+    const p = activeProfileView(vault);
+    const person = payload.person_name.trim();
+    if (!person) throw new Error("Person name is required.");
+    const amtCents = Math.max(0, toCents(payload.amount));
+    if (amtCents <= 0) throw new Error("Amount must be greater than zero.");
+    const amtStr = fromCents(amtCents);
+    const direction = payload.direction === "borrowed" ? "borrowed" : "lent";
+    const affectCash =
+      payload.affect_cash_balance !== undefined
+        ? payload.affect_cash_balance
+        : direction === "lent";
+    const created: PeerDebt = {
+      id: uid(),
+      person_name: person,
+      direction,
+      principal_amount: amtStr,
+      settled_amount: "0.00",
+      remaining_amount: amtStr,
+      currency_code: p.currency_code,
+      created_on: (payload.created_on || todayIsoDate()).slice(0, 10),
+      due_date: payload.due_date ? payload.due_date.slice(0, 10) : null,
+      reason: payload.reason?.trim() || null,
+      status: "pending",
+      settled_on: null,
+      affect_cash_balance: affectCash,
+      split_group_id: payload.split_group_id || null,
+      settlements: [],
+      is_demo: isDemo,
+      created_at: new Date().toISOString(),
+    };
+    vault.peer_debts.push(created);
+    if (!isDemo) vault.profile.onboarding_completed = true;
+    saveVault(vault);
+    return { ...created, settlements: [] };
+  },
+
+  createSplitBill(payload: {
+    title: string;
+    total_amount: number;
+    category_name: string;
+    occurred_on?: string;
+    friends: string[];
+    include_self?: boolean;
+    due_date?: string | null;
+  }): {
+    transaction: Transaction | null;
+    peer_debts: PeerDebt[];
+    per_person_amount: string;
+  } {
+    const vault = loadVault();
+    if (!Array.isArray(vault.peer_debts)) vault.peer_debts = [];
+    const isDemo = vault.profile.demo_mode_enabled;
+    const p = activeProfileView(vault);
+    const cleanTitle = payload.title.trim() || "Group Split";
+    const cleanFriends = payload.friends
+      .map((f) => f.trim())
+      .filter((f) => f.length > 0);
+    if (cleanFriends.length === 0) {
+      throw new Error("Add at least one friend to split the bill with.");
+    }
+    const totalCents = Math.max(0, toCents(payload.total_amount));
+    if (totalCents <= 0) {
+      throw new Error("Total bill amount must be greater than zero.");
+    }
+    const includeSelf = payload.include_self ?? true;
+    const participantCount = cleanFriends.length + (includeSelf ? 1 : 0);
+    const baseShare = Math.floor(totalCents / participantCount);
+    const remainder = totalCents - baseShare * participantCount;
+    const occDate = (payload.occurred_on || todayIsoDate()).slice(0, 10);
+    const dueDate = payload.due_date ? payload.due_date.slice(0, 10) : null;
+    const groupId = uid();
+    const nowIso = new Date().toISOString();
+
+    let selfTx: Transaction | null = null;
+    if (includeSelf) {
+      const selfCents = baseShare + remainder;
+      if (selfCents > 0) {
+        const cat = resolveCategory(vault, payload.category_name || "Food");
+        const tx: Transaction = {
+          id: uid(),
+          type: "expense",
+          amount: fromCents(selfCents),
+          currency_code: p.currency_code,
+          category_id: cat.category_id,
+          category_name: cat.category_name,
+          occurred_on: occDate,
+          merchant: cleanTitle,
+          notes: `My 1/${participantCount} share (split with ${cleanFriends.join(", ")})`,
+          source: "split_bill",
+          is_demo: isDemo,
+          created_at: nowIso,
+        };
+        vault.transactions.push(tx);
+        selfTx = { ...tx };
+      }
+    }
+
+    const createdDebts: PeerDebt[] = [];
+    cleanFriends.forEach((friendName, idx) => {
+      const friendCents = baseShare + (!includeSelf && idx < remainder ? 1 : 0);
+      if (friendCents <= 0) return;
+      const amtStr = fromCents(friendCents);
+      const debt: PeerDebt = {
+        id: uid(),
+        person_name: friendName,
+        direction: "lent",
+        principal_amount: amtStr,
+        settled_amount: "0.00",
+        remaining_amount: amtStr,
+        currency_code: p.currency_code,
+        created_on: occDate,
+        due_date: dueDate,
+        reason: `${cleanTitle} (1/${participantCount} split)`,
+        status: "pending",
+        settled_on: null,
+        affect_cash_balance: true,
+        split_group_id: groupId,
+        settlements: [],
+        is_demo: isDemo,
+        created_at: nowIso,
+      };
+      vault.peer_debts.push(debt);
+      createdDebts.push({ ...debt, settlements: [] });
+    });
+
+    if (!isDemo) vault.profile.onboarding_completed = true;
+    saveVault(vault);
+    return {
+      transaction: selfTx,
+      peer_debts: createdDebts,
+      per_person_amount: fromCents(baseShare),
+    };
+  },
+
+  settlePeerDebt(
+    id: string,
+    payload?: {
+      amount?: number;
+      settled_on?: string;
+      note?: string;
+      record_expense_category?: string | null;
+    },
+  ): PeerDebt {
+    const vault = loadVault();
+    if (!Array.isArray(vault.peer_debts)) vault.peer_debts = [];
+    const debt = vault.peer_debts.find((d) => d.id === id);
+    if (!debt) throw new Error("Lend / borrow entry not found.");
+    const remainingCents = Math.max(0, toCents(debt.remaining_amount));
+    if (debt.status === "settled" || remainingCents <= 0) {
+      return { ...debt, settlements: [...(debt.settlements || [])] };
+    }
+    const payCents =
+      payload?.amount !== undefined
+        ? Math.min(remainingCents, Math.max(1, toCents(payload.amount)))
+        : remainingCents;
+    const settledDate = (payload?.settled_on || todayIsoDate()).slice(0, 10);
+
+    let linkedTxId: string | null = null;
+    if (payload?.record_expense_category && debt.direction === "borrowed") {
+      const p = activeProfileView(vault);
+      const cat = resolveCategory(vault, payload.record_expense_category);
+      const tx: Transaction = {
+        id: uid(),
+        type: "expense",
+        amount: fromCents(payCents),
+        currency_code: p.currency_code,
+        category_id: cat.category_id,
+        category_name: cat.category_name,
+        occurred_on: settledDate,
+        merchant: debt.person_name,
+        notes: debt.reason
+          ? `Paid back ${debt.person_name}: ${debt.reason}`
+          : `Paid back ${debt.person_name}`,
+        source: "peer_settlement",
+        is_demo: debt.is_demo,
+        created_at: new Date().toISOString(),
+      };
+      vault.transactions.push(tx);
+      linkedTxId = tx.id;
+    }
+
+    if (!Array.isArray(debt.settlements)) debt.settlements = [];
+    const settlement: PeerDebtSettlement = {
+      id: uid(),
+      amount: fromCents(payCents),
+      settled_on: settledDate,
+      note: payload?.note?.trim() || null,
+      transaction_id: linkedTxId,
+    };
+    debt.settlements.push(settlement);
+
+    const nextSettled = Math.max(0, toCents(debt.settled_amount)) + payCents;
+    const nextRemaining = Math.max(0, remainingCents - payCents);
+    debt.settled_amount = fromCents(nextSettled);
+    debt.remaining_amount = fromCents(nextRemaining);
+    if (nextRemaining === 0) {
+      debt.status = "settled";
+      debt.settled_on = settledDate;
+    }
+
+    saveVault(vault);
+    return {
+      ...debt,
+      settlements: debt.settlements.map((s) => ({ ...s })),
+    };
+  },
+
+  deletePeerDebt(id: string): void {
+    const vault = loadVault();
+    if (!Array.isArray(vault.peer_debts)) return;
+    vault.peer_debts = vault.peer_debts.filter((d) => d.id !== id);
+    saveVault(vault);
+  },
+
   getDashboard(month?: string, aiConfigured = false): DashboardData {
     return buildDashboard(loadVault(), month, aiConfigured).dash;
   },
@@ -1390,6 +1723,7 @@ export const onDeviceDb = {
   ): {
     dash: DashboardData;
     txs: Transaction[];
+    peerDebts: PeerDebt[];
     categories: Category[];
     getPlan: () => SmartFinancialPlan;
   } {
@@ -1399,6 +1733,7 @@ export const onDeviceDb = {
     return {
       dash,
       txs: built.txs,
+      peerDebts: built.peerDebts,
       categories: vault.categories,
       getPlan: () => {
         if (!cachedPlan) {
@@ -1671,6 +2006,20 @@ export const onDeviceDb = {
         limit_amount: Number(data.limit_amount || 0),
         alert_threshold_pct: 80,
         notes: "Set via Balancio AI",
+      });
+    } else if (action.action_type === "create_peer_debt") {
+      const dir = data.direction === "borrowed" ? "borrowed" : "lent";
+      this.createPeerDebt({
+        person_name: String(data.person_name || "Friend"),
+        direction: dir,
+        amount: Number(data.amount || 0),
+        created_on: String(data.created_on || todayIsoDate()),
+        due_date: data.due_date ? String(data.due_date) : null,
+        reason: data.reason ? String(data.reason) : "Logged via Balancio AI",
+        affect_cash_balance:
+          typeof data.affect_cash_balance === "boolean"
+            ? data.affect_cash_balance
+            : dir === "lent",
       });
     }
 

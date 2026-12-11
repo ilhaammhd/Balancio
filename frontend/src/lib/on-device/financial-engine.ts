@@ -6,6 +6,7 @@ import type {
   Commitment,
   FinancialSnapshot,
   InvestmentBucketRecommendation,
+  PeerDebt,
   Profile,
   RecommendedCategoryLimit,
   SavingsContribution,
@@ -73,7 +74,7 @@ export function makeIsoDate(year: number, month1Based: number, day: number): str
   return `${String(year).padStart(4, "0")}-${String(month1Based).padStart(2, "0")}-${String(clamped).padStart(2, "0")}`;
 }
 
-function addDaysIso(iso: string, deltaDays: number): string {
+export function addDaysIso(iso: string, deltaDays: number): string {
   const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
   return dt.toISOString().slice(0, 10);
@@ -188,6 +189,7 @@ export function calculateFinancialSnapshot(params: {
   budgets: Budget[];
   savingsGoals: SavingsGoal[];
   savingsContributions: SavingsContribution[];
+  peerDebts?: PeerDebt[];
   asOfDate?: string;
   periodMonthStr?: string;
 }): FinancialSnapshot {
@@ -196,8 +198,15 @@ export function calculateFinancialSnapshot(params: {
     params.periodMonthStr,
     today,
   );
-  const { profile, transactions, commitments, budgets, savingsGoals, savingsContributions } =
-    params;
+  const {
+    profile,
+    transactions,
+    commitments,
+    budgets,
+    savingsGoals,
+    savingsContributions,
+    peerDebts = [],
+  } = params;
 
   const startingBalance = toCents(profile.starting_balance);
   const cutoff = profile.starting_balance_as_of
@@ -258,7 +267,55 @@ export function calculateFinancialSnapshot(params: {
     }
   }
 
-  const recordedBalance = startingBalance + totalInflows - totalOutflows;
+  let peerCashDelta = 0;
+  let peerLentTotal = 0;
+  let peerBorrowedTotal = 0;
+  const peerSparklineEvents: { date: string; delta: number }[] = [];
+
+  for (const d of peerDebts) {
+    const principal = Math.max(0, toCents(d.principal_amount));
+    const settled = Math.max(0, toCents(d.settled_amount));
+    const remaining =
+      d.status === "settled"
+        ? 0
+        : Math.max(0, toCents(d.remaining_amount || fromCents(Math.max(0, principal - settled))));
+
+    if (d.status === "pending" && remaining > 0) {
+      if (d.direction === "lent") peerLentTotal += remaining;
+      else peerBorrowedTotal += remaining;
+    }
+
+    if (d.affect_cash_balance) {
+      const createdDate = (d.created_on || today).slice(0, 10);
+      const initialSign = d.direction === "lent" ? -1 : 1;
+      if (!cutoff || createdDate >= cutoff) {
+        const delta = initialSign * principal;
+        peerCashDelta += delta;
+        peerSparklineEvents.push({ date: createdDate, delta });
+      }
+      if (Array.isArray(d.settlements) && d.settlements.length > 0) {
+        for (const s of d.settlements) {
+          const sAmt = Math.max(0, toCents(s.amount));
+          if (sAmt <= 0) continue;
+          const sDate = (s.settled_on || createdDate).slice(0, 10);
+          if (!cutoff || sDate >= cutoff) {
+            const delta = -initialSign * sAmt;
+            peerCashDelta += delta;
+            peerSparklineEvents.push({ date: sDate, delta });
+          }
+        }
+      } else if (settled > 0) {
+        const sDate = (d.settled_on || createdDate).slice(0, 10);
+        if (!cutoff || sDate >= cutoff) {
+          const delta = -initialSign * settled;
+          peerCashDelta += delta;
+          peerSparklineEvents.push({ date: sDate, delta });
+        }
+      }
+    }
+  }
+
+  const recordedBalance = startingBalance + totalInflows - totalOutflows + peerCashDelta;
   const activeSpendingMonths = activeOutflowMonths.size;
   const averageMonthlySpending =
     activeSpendingMonths > 0
@@ -282,6 +339,14 @@ export function calculateFinancialSnapshot(params: {
       c.next_due_date.slice(0, 10) <= reservationHorizon
     ) {
       reservedCommitments += Math.max(0, toCents(c.amount));
+    }
+  }
+  for (const d of peerDebts) {
+    if (d.status !== "pending" || d.direction !== "borrowed") continue;
+    const rem = Math.max(0, toCents(d.remaining_amount));
+    if (rem <= 0) continue;
+    if (d.affect_cash_balance || !d.due_date || d.due_date.slice(0, 10) <= reservationHorizon) {
+      reservedCommitments += rem;
     }
   }
 
@@ -416,6 +481,13 @@ export function calculateFinancialSnapshot(params: {
       baseBeforeWindow += signed;
     } else if (occ <= today) {
       dailyDeltas.set(occ, (dailyDeltas.get(occ) || 0) + signed);
+    }
+  }
+  for (const ev of peerSparklineEvents) {
+    if (ev.date < runningStart) {
+      baseBeforeWindow += ev.delta;
+    } else if (ev.date <= today) {
+      dailyDeltas.set(ev.date, (dailyDeltas.get(ev.date) || 0) + ev.delta);
     }
   }
   const balanceSparkline: { date: string; balance: number }[] = [];
@@ -555,6 +627,8 @@ export function calculateFinancialSnapshot(params: {
     insights,
     balance_sparkline: balanceSparkline,
     monthly_cashflow_series: monthlyCashflowSeries,
+    peer_lent_total: fromCents(peerLentTotal),
+    peer_borrowed_total: fromCents(peerBorrowedTotal),
   };
 }
 

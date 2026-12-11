@@ -26,6 +26,7 @@ import type {
   Commitment,
   DashboardData,
   IncomeRecord,
+  PeerDebt,
   Profile,
   ReportsData,
   SavingsContribution,
@@ -620,6 +621,59 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     });
+  },
+
+  listPeerDebts: async (): Promise<PeerDebt[]> => {
+    await hydrateVaultFromIndexedDb();
+    return onDeviceDb.listPeerDebts();
+  },
+
+  createPeerDebt: async (payload: {
+    person_name: string;
+    direction: "lent" | "borrowed";
+    amount: number;
+    created_on?: string;
+    due_date?: string | null;
+    reason?: string;
+    affect_cash_balance?: boolean;
+  }): Promise<PeerDebt> => {
+    await hydrateVaultFromIndexedDb();
+    return onDeviceDb.createPeerDebt(payload);
+  },
+
+  createSplitBill: async (payload: {
+    title: string;
+    total_amount: number;
+    category_name: string;
+    occurred_on?: string;
+    friends: string[];
+    include_self?: boolean;
+    due_date?: string | null;
+  }): Promise<{
+    transaction: Transaction | null;
+    peer_debts: PeerDebt[];
+    per_person_amount: string;
+  }> => {
+    await hydrateVaultFromIndexedDb();
+    return onDeviceDb.createSplitBill(payload);
+  },
+
+  settlePeerDebt: async (
+    id: string,
+    payload?: {
+      amount?: number;
+      settled_on?: string;
+      note?: string;
+      record_expense_category?: string | null;
+    },
+  ): Promise<PeerDebt> => {
+    await hydrateVaultFromIndexedDb();
+    return onDeviceDb.settlePeerDebt(id, payload);
+  },
+
+  deletePeerDebt: async (id: string): Promise<void> => {
+    await hydrateVaultFromIndexedDb();
+    onDeviceDb.deletePeerDebt(id);
   },
 
   getReports: async (months = 6): Promise<ReportsData> => {

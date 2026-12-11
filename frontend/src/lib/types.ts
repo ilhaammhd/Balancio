@@ -106,6 +106,34 @@ export interface SavingsContribution {
   is_demo: boolean;
 }
 
+export interface PeerDebtSettlement {
+  id: string;
+  amount: string;
+  settled_on: string;
+  note: string | null;
+  transaction_id?: string | null;
+}
+
+export interface PeerDebt {
+  id: string;
+  person_name: string;
+  direction: "lent" | "borrowed";
+  principal_amount: string;
+  settled_amount: string;
+  remaining_amount: string;
+  currency_code: string;
+  created_on: string;
+  due_date: string | null;
+  reason: string | null;
+  status: "pending" | "settled";
+  settled_on: string | null;
+  affect_cash_balance: boolean;
+  split_group_id: string | null;
+  settlements: PeerDebtSettlement[];
+  is_demo: boolean;
+  created_at: string;
+}
+
 export interface CategorySpendItem {
   category_name: string;
   amount: string;
@@ -165,6 +193,8 @@ export interface FinancialSnapshot {
   insights: AccountantInsight[];
   balance_sparkline: { date: string; balance: number }[];
   monthly_cashflow_series: { month: string; income: number; expenses: number }[];
+  peer_lent_total?: string;
+  peer_borrowed_total?: string;
 }
 
 export interface DashboardData {
@@ -173,6 +203,7 @@ export interface DashboardData {
   recent_transactions: Transaction[];
   upcoming_commitments: Commitment[];
   savings_goals: SavingsGoal[];
+  peer_debts?: PeerDebt[];
   has_real_records: boolean;
   ai_configured: boolean;
 }
@@ -256,7 +287,8 @@ export interface PendingActionPayload {
     | "create_savings_goal"
     | "apply_recommended_budgets"
     | "create_commitment"
-    | "set_category_budget";
+    | "set_category_budget"
+    | "create_peer_debt";
   summary: string;
   data: Record<string, unknown>;
 }

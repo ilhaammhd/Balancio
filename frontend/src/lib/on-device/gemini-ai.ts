@@ -16,6 +16,7 @@ import type {
   AIStatus,
   Category,
   DashboardData,
+  PeerDebt,
   PendingActionPayload,
   SmartFinancialPlan,
   Transaction,
@@ -245,9 +246,13 @@ function extractMoneyAmounts(text: string): number[] {
 
 // Precompiled intent regexes
 const RE_IS_QUESTION =
-  /^(?:can|could|should|would|will|how|what|when|where|why|is|am|do|did|compare|which)\b|\?/i;
+  /^(?:can|could|should|would|will|how|what|when|where|why|who|whom|is|am|do|did|does|compare|which)\b|\?/i;
 const RE_LOG_VERB =
   /\b(?:add|record|log|spent|paid|bought|received|got|credited|earned)\b/i;
+const RE_PEER_DEBT_ACTION =
+  /\b(?:lent|lend|udhaar|borrowed|borrow)\b|\bowes\s+me\b|\bi\s+owe\b|^owe\s+/i;
+const RE_PEER_DEBT_QUERY =
+  /\b(?:who\s+owes|owes\s+me|do\s+i\s+owe|whom?\s+do\s+i\s+owe|owe\s+anyone|udhaar|lent\s+out|money\s+lent|borrowed\s+money|peer\s+debts?|splits?\s+(?:status|summary|tracker|bills?)|lend\s*(?:&|and)\s*(?:borrow|split))\b/i;
 const RE_IS_INCOME =
   /\b(income|salary|received|got|credited|earned|bonus|freelance|refund|cashback)\b/i;
 const RE_APPLY_BUDGETS =
@@ -421,6 +426,7 @@ function inferRelativeDate(prompt: string, todayIso: string): string {
 interface ChatContext {
   dash: DashboardData;
   txs: Transaction[];
+  peerDebts: PeerDebt[];
   categories: Category[];
   getPlan: () => SmartFinancialPlan;
 }
@@ -634,6 +640,82 @@ function tryParseActionProposal(
         suggestions: [
           `How long to save ${Math.round(targetAmt)}?`,
           "Am I hitting my 10% monthly savings goal?",
+        ],
+      };
+    }
+  }
+
+  // 4.5. Record a Lend / Borrow ("Udhaar") entry ("Lent 2k to Rahul for dinner", "Borrowed 1500 from Ameen", "I owe Ameen 500 for cab")
+  if (!RE_IS_QUESTION.test(trimmed) && RE_PEER_DEBT_ACTION.test(trimmed)) {
+    const amounts = extractMoneyAmounts(trimmed);
+    if (amounts.length > 0) {
+      const amt = amounts[0];
+      const isBorrowed =
+        /\b(?:borrowed|borrow)\b|\bi\s+owe\b|^owe\s+/i.test(trimmed);
+      const direction: "lent" | "borrowed" = isBorrowed ? "borrowed" : "lent";
+      const affectCash =
+        direction === "lent" ? true : /\b(?:borrowed|borrow)\b/i.test(trimmed);
+
+      const owesMeMatch = trimmed.match(
+        /\b(?!who\b|what\b|someone\b|nobody\b)([A-Za-z][A-Za-z.'-]{1,22})\s+owes\s+me\b/i,
+      );
+      const iOweMatch = trimmed.match(
+        /(?:\bi\s+owe|^owe)\s+(?:to\s+)?(?!for\b|₹|\d)([A-Za-z][A-Za-z.'-]{1,22})/i,
+      );
+      const toFromMatch = trimmed.match(
+        /\b(?:to|from)\s+(?!my\b|bank\b|account\b|for\b|₹|\d)([A-Za-z][A-Za-z.'-]{1,22})/i,
+      );
+      const verbNameMatch = trimmed.match(
+        /\b(?:lent|lend|borrowed|borrow)\s+(?!to\b|from\b|for\b|₹|\d)([A-Za-z][A-Za-z.'-]{1,22})/i,
+      );
+      const rawPerson =
+        owesMeMatch?.[1] ||
+        iOweMatch?.[1] ||
+        toFromMatch?.[1] ||
+        verbNameMatch?.[1] ||
+        "Friend";
+      const personName =
+        rawPerson.charAt(0).toUpperCase() + rawPerson.slice(1);
+
+      const forMatch = trimmed.match(/\bfor\s+([A-Za-z0-9 &/'-]{2,36})$/i);
+      const cleanReason = forMatch
+        ? forMatch[1].replace(/\b(?:in\s+\d+\s+days?|yesterday|today)\b/gi, "").trim()
+        : "";
+      const dueInMatch = trimmed.match(/\bin\s+(\d{1,2})\s*days?\b/i);
+      const today = todayIsoDate();
+      const createdOn = inferRelativeDate(trimmed, today);
+      const dueDate = dueInMatch
+        ? shiftIsoDays(today, Math.min(90, Number.parseInt(dueInMatch[1], 10)))
+        : null;
+
+      const actionDesc =
+        direction === "lent"
+          ? `**${personName}** owes you **${fmtMoney(toCents(amt), sym)}** *(deducted from current cash until repaid — not counted as spending)*`
+          : affectCash
+            ? `You borrowed **${fmtMoney(toCents(amt), sym)}** from **${personName}** *(added to cash & reserved for repayment)*`
+            : `You owe **${personName}** **${fmtMoney(toCents(amt), sym)}** *(locked in reserved bills so safe daily spend sets it aside)*`;
+
+      return {
+        content: `Ready to record in **Lend & Split**: ${actionDesc}${cleanReason ? ` for **${cleanReason}**` : ""}${dueDate ? ` (due **${formatHumanDate(dueDate)}**)` : ""}.\n\nTap **Confirm & Record** below to save it.`,
+        pendingAction: {
+          action_type: "create_peer_debt",
+          summary:
+            direction === "lent"
+              ? `${personName} owes you ${fmtMoney(toCents(amt), sym)}`
+              : `You owe ${personName} ${fmtMoney(toCents(amt), sym)}`,
+          data: {
+            person_name: personName,
+            direction,
+            amount: amt,
+            created_on: createdOn,
+            due_date: dueDate,
+            reason: cleanReason || undefined,
+            affect_cash_balance: affectCash,
+          },
+        },
+        suggestions: [
+          "Who owes me money?",
+          "Will my money last until payday?",
         ],
       };
     }
@@ -1116,6 +1198,67 @@ function buildOfflineAnswer(
     };
   }
 
+  // 8.5. Lend, Borrow & Split ("Udhaar") Queries ("Who owes me money?", "Do I owe anyone?")
+  const matchedPeerPerson = ctx.peerDebts.find(
+    (d) =>
+      d.status === "pending" &&
+      new RegExp(
+        `\\b${d.person_name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`,
+        "i",
+      ).test(trimmed) &&
+      /\b(?:owe|owes|owed|udhaar|lent|borrowed|back|due|pending|pay|split)\b/i.test(
+        lower,
+      ),
+  );
+  if (RE_PEER_DEBT_QUERY.test(trimmed) || matchedPeerPerson) {
+    const active = ctx.peerDebts.filter(
+      (d) => d.status === "pending" && toCents(d.remaining_amount) > 0,
+    );
+    const lent = active.filter((d) => d.direction === "lent");
+    const borrowed = active.filter((d) => d.direction === "borrowed");
+    const lentCents = lent.reduce((s, d) => s + toCents(d.remaining_amount), 0);
+    const borrowedCents = borrowed.reduce(
+      (s, d) => s + toCents(d.remaining_amount),
+      0,
+    );
+    const netCents = lentCents - borrowedCents;
+
+    if (active.length === 0) {
+      return {
+        content: `### Lend, Borrow & Split Status\nAll settled! Nobody owes you money right now and you don't owe anyone.\n- Say **"Lent 1200 to Rahul for dinner"** or **"I owe Ameen 500 for cab"** to track an entry, or open **Lend & Split** from Home to split a group bill.`,
+        suggestions: [
+          "Lent 1200 to Rahul for dinner",
+          "Financial health score",
+        ],
+      };
+    }
+
+    const formatLine = (d: PeerDebt) =>
+      `- **${d.person_name}**: **${fmtMoney(toCents(d.remaining_amount), sym)}**${d.reason ? ` (${d.reason})` : ""}${d.due_date ? ` — due **${formatHumanDate(d.due_date)}**` : ""}`;
+
+    const sections: string[] = [
+      `### Lend, Borrow & Split Summary`,
+      `- **Friends Owe You:** **${fmtMoney(lentCents, sym)}** (${lent.length} ${lent.length === 1 ? "entry" : "entries"})`,
+      `- **You Owe Others:** **${fmtMoney(borrowedCents, sym)}** (${borrowed.length} ${borrowed.length === 1 ? "entry" : "entries"})`,
+      `- **Net Position:** **${netCents >= 0 ? "+" : "-"}${fmtMoney(Math.abs(netCents), sym)}**`,
+    ];
+    if (lent.length > 0) {
+      sections.push(`\n### Friends Who Owe You\n${lent.slice(0, 6).map(formatLine).join("\n")}`);
+    }
+    if (borrowed.length > 0) {
+      sections.push(`\n### People You Owe\n${borrowed.slice(0, 6).map(formatLine).join("\n")}`);
+    }
+
+    return {
+      content: sections.join("\n"),
+      suggestions: [
+        "Lent 500 to Rahul for lunch",
+        "Will my money last until payday?",
+        "Financial health score",
+      ],
+    };
+  }
+
   // 9. Payday Countdown & Runway
   if (RE_PAYDAY_QUERY.test(trimmed)) {
     return {
@@ -1408,6 +1551,7 @@ ${JSON.stringify({
   upcoming_commitments: dash.upcoming_commitments,
   recent_transactions: dash.recent_transactions,
   savings_goals: dash.savings_goals,
+  active_peer_debts: ctx.peerDebts.filter((d) => d.status === "pending"),
   spend_and_invest_plan: plan,
 })}
 `;

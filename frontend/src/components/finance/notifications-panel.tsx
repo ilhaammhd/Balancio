@@ -82,6 +82,31 @@ export function buildNotifications(
     });
   }
 
+  // 3.5. Pending Lend / Borrow ("Udhaar" & Split) due soon or overdue
+  const todayIso = snap.as_of_date;
+  for (const d of (dashboard.peer_debts || []).filter((x) => x.status === "pending")) {
+    if (!d.due_date) continue;
+    const due = d.due_date.slice(0, 10);
+    const diffDays = Math.round(
+      (Date.parse(due) - Date.parse(todayIso)) / 86_400_000,
+    );
+    if (diffDays <= 3) {
+      const isOverdue = diffDays < 0;
+      const amtStr = formatCurrency(d.remaining_amount, currency);
+      items.push({
+        id: `peer-debt-${d.id}-${due}`,
+        level: isOverdue ? "warning" : "info",
+        title:
+          d.direction === "lent"
+            ? `${d.person_name} owes you ${amtStr}${isOverdue ? " (overdue)" : ""}`
+            : `Pay back ${d.person_name}: ${amtStr}${isOverdue ? " (overdue)" : ""}`,
+        detail: `${d.reason ? `${d.reason} — ` : ""}${isOverdue ? `Was due on ${due}.` : diffDays === 0 ? "Due today." : `Due in ${diffDays} day(s) (${due}).`}`,
+        tag: "Split",
+        href: "/splits",
+      });
+    }
+  }
+
   // 4. Financial engine insights (savings rule, cashflow health, daily safe spend)
   for (let i = 0; i < (snap.insights || []).length; i += 1) {
     const ins = snap.insights[i];
@@ -160,7 +185,7 @@ export function useNotificationsState(dashboard: DashboardData | null) {
 }
 
 function levelIcon(level: AppNotificationItem["level"], tag: string) {
-  if (tag === "Bill" || tag === "Payday") {
+  if (tag === "Bill" || tag === "Payday" || tag === "Split") {
     return CalendarClock;
   }
   if (level === "critical") return ShieldAlert;

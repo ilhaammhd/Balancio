@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Download,
   ShieldCheck,
+  Users,
 } from "lucide-react";
 import { useFinance } from "@/components/finance/finance-provider";
 import { api, getBackupStatus } from "@/lib/api";
@@ -75,8 +76,41 @@ export function WeeklyDigestAndDecisionCards({
         ? "Backed up today"
         : `Backed up ${backupInfo.daysSinceBackup}d ago`;
 
+  const peerLent = Math.max(
+    0,
+    Number.parseFloat(snap.peer_lent_total || "0") || 0,
+  );
+  const peerBorrowed = Math.max(
+    0,
+    Number.parseFloat(snap.peer_borrowed_total || "0") || 0,
+  );
+  const hasPeerActivity = peerLent > 0 || peerBorrowed > 0;
+
   return (
     <div className="space-y-3">
+      {/* 1-Tap Lend, Borrow & Split Bills Card */}
+      <Link
+        href="/splits"
+        className="solid-surface flex items-center gap-3 rounded-2xl p-3.5 transition-colors hover:bg-secondary/45"
+      >
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#0E3B2E] text-white dark:bg-white dark:text-black">
+          <Users className="h-4 w-4" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-xs font-semibold text-foreground">
+            Lend, Borrow &amp; Split Bills
+          </p>
+          <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+            {hasPeerActivity
+              ? hideBalance
+                ? "Active friend balances ••••"
+                : `Owes you ${formatCurrency(peerLent, currency)} • You owe ${formatCurrency(peerBorrowed, currency)}`
+              : "Split group dinners, trips & friend IOUs"}
+          </p>
+        </div>
+        <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+      </Link>
+
       {/* 1-Tap Purchase & EMI Simulator Card */}
       <Link
         href="/simulator"

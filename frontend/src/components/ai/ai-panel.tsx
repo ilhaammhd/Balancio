@@ -22,6 +22,7 @@ const QUICK_PROMPTS = [
   { label: "This Week", prompt: "How much did I spend this week vs last week?" },
   { label: "Vs Last Month", prompt: "Compare this month vs last month" },
   { label: "Upcoming Bills", prompt: "What upcoming bills are due?" },
+  { label: "Who Owes Me?", prompt: "Who owes me money and do I owe anyone?" },
   { label: "10% Savings", prompt: "Am I hitting my 10% monthly savings goal?" },
   { label: "Afford 15k?", prompt: "Can I afford 15k?" },
   {
