@@ -79,6 +79,38 @@ export function getInstalledBuildInfo(): InstalledBuildInfo {
   };
 }
 
+/**
+ * Reads the exact installed APK version from Android PackageManager via
+ * `@capacitor/app` (falling back to build-time env metadata on web).
+ */
+export async function resolveInstalledBuildInfo(): Promise<InstalledBuildInfo> {
+  const base = getInstalledBuildInfo();
+  if (typeof window === "undefined" || !Capacitor.isNativePlatform()) {
+    return base;
+  }
+  try {
+    const { App } = await import("@capacitor/app");
+    const info = await App.getInfo();
+    // build.gradle sets versionCode = 100 + GITHUB_RUN_NUMBER, versionName = "1.0.<run>"
+    const codeNum = Number.parseInt(info.build || "0", 10);
+    const fromCode = codeNum > 100 ? codeNum - 100 : 0;
+    const verMatch = (info.version || "").match(/1\.0\.(\d+)/);
+    const fromVer = verMatch ? Number.parseInt(verMatch[1], 10) : 0;
+    const resolvedNum = Math.max(base.buildNumber, fromCode, fromVer);
+    if (resolvedNum > 0) {
+      return {
+        ...base,
+        buildNumber: resolvedNum,
+        versionLabel: `v1.0.${resolvedNum}`,
+        isLocalDev: false,
+      };
+    }
+  } catch {
+    // fallback to compile-time build info
+  }
+  return base;
+}
+
 export async function checkLatestApkRelease(): Promise<RemoteReleaseInfo> {
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
     throw new Error(
@@ -132,7 +164,7 @@ export async function checkLatestApkRelease(): Promise<RemoteReleaseInfo> {
     const sizeBytes = apkAsset?.size || 6_070_000;
     const downloadUrl = apkAsset?.browser_download_url || DIRECT_APK_URL;
 
-    const installed = getInstalledBuildInfo();
+    const installed = await resolveInstalledBuildInfo();
 
     let updateAvailable = false;
     if (installed.buildNumber > 0 && remoteBuildNumber !== null) {

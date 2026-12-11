@@ -28,6 +28,7 @@ import {
   hasNativeInAppUpdater,
   installCachedApkUpdate,
   performInAppApkUpdate,
+  resolveInstalledBuildInfo,
   type ApkDownloadProgress,
   type RemoteReleaseInfo,
 } from "@/lib/app-updater";
@@ -56,7 +57,9 @@ export function AppUpdaterCard({
   triggerCheckCounter?: number;
 }) {
   const { showToast } = useFinance();
-  const installed = React.useMemo(() => getInstalledBuildInfo(), []);
+  const [installed, setInstalled] = React.useState(() =>
+    getInstalledBuildInfo(),
+  );
   const [nativeUpdaterReady, setNativeUpdaterReady] = React.useState(false);
 
   const [checking, setChecking] = React.useState(false);
@@ -71,6 +74,7 @@ export function AppUpdaterCard({
 
   React.useEffect(() => {
     setNativeUpdaterReady(hasNativeInAppUpdater());
+    void resolveInstalledBuildInfo().then(setInstalled);
   }, []);
 
   const runCheck = React.useCallback(
@@ -83,8 +87,8 @@ export function AppUpdaterCard({
         if (notifyWithToast) {
           showToast(
             info.updateAvailable
-              ? `New update ready (${info.versionLabel})!`
-              : `You're on the latest build (${info.versionLabel}).`,
+              ? `New update available (${info.versionLabel})!`
+              : "No update — your app is up to date.",
           );
         }
       } catch (err) {
@@ -112,6 +116,10 @@ export function AppUpdaterCard({
   }, [triggerCheckCounter, runCheck]);
 
   async function runInAppDownload() {
+    if (!release?.updateAvailable) {
+      showToast("No update — your app is already up to date.");
+      return;
+    }
     setDownloading(true);
     setError(null);
     setProgress({
@@ -148,6 +156,7 @@ export function AppUpdaterCard({
   }
 
   async function handleBackupThenUpdate() {
+    if (!release?.updateAvailable) return;
     setBackingUpAndUpdating(true);
     try {
       await api.downloadFullBackupJson();
@@ -174,6 +183,7 @@ export function AppUpdaterCard({
   }
 
   const hasNewUpdate = Boolean(release?.updateAvailable);
+  const isUpToDate = Boolean(release && !release.updateAvailable);
   const pct =
     progress && progress.percent >= 0 ? Math.min(100, progress.percent) : 0;
 
@@ -199,7 +209,7 @@ export function AppUpdaterCard({
             <Badge variant="default" className="text-[10px]">
               Update Available
             </Badge>
-          ) : release ? (
+          ) : isUpToDate ? (
             <Badge variant="outline" className="gap-1 text-[10px]">
               <CheckCircle2 className="h-3 w-3" />
               <span>Up to Date</span>
@@ -208,8 +218,8 @@ export function AppUpdaterCard({
         </div>
         <CardDescription>
           {nativeUpdaterReady
-            ? "Downloads directly inside Balancio and opens Android's native installer — never opens a browser."
-            : "Check for new features and install the latest Balancio build in one tap."}
+            ? "Checks for new builds and installs updates directly inside Balancio."
+            : "Check whether a newer Balancio update is available."}
         </CardDescription>
       </CardHeader>
 
@@ -237,6 +247,35 @@ export function AppUpdaterCard({
             </p>
           </div>
         </div>
+
+        {/* Clear Up-To-Date vs Update-Available Status Banner */}
+        {isUpToDate && !downloading && (
+          <div className="flex items-center gap-2.5 rounded-[12px] border border-border bg-[#E6EFE9] px-3 py-2.5 text-[#0E3B2E] dark:border-white/15 dark:bg-neutral-900 dark:text-white">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <div className="min-w-0">
+              <p className="text-xs font-semibold">
+                No update — your app is up to date
+              </p>
+              <p className="truncate text-[10px] opacity-80">
+                You are already running the latest version ({release?.versionLabel}).
+              </p>
+            </div>
+          </div>
+        )}
+
+        {hasNewUpdate && !downloading && (
+          <div className="flex items-center gap-2.5 rounded-[12px] border border-primary/30 bg-primary/10 px-3 py-2.5 text-foreground">
+            <ArrowDownToLine className="h-4 w-4 shrink-0 text-primary" />
+            <div className="min-w-0">
+              <p className="text-xs font-semibold">
+                New update {release?.versionLabel} is available
+              </p>
+              <p className="truncate text-[10px] text-muted-foreground">
+                Tap Update In-App below to install directly without losing data.
+              </p>
+            </div>
+          </div>
+        )}
 
         {/* Live In-App Download Progress Bar */}
         {(downloading || (progress && progress.percent === 100)) && progress && (
@@ -283,20 +322,29 @@ export function AppUpdaterCard({
           <Button
             type="button"
             size="sm"
-            disabled={downloading}
+            disabled={!hasNewUpdate || downloading || checking}
             className="h-10 gap-1.5 rounded-[12px] text-xs"
             onClick={() => void runInAppDownload()}
           >
-            <ArrowDownToLine className="h-3.5 w-3.5" />
-            <span>
-              {downloading
-                ? pct > 0
-                  ? `Updating ${pct}%`
-                  : "Downloading..."
-                : hasNewUpdate
-                  ? "Update In-App"
-                  : "Reinstall Latest"}
-            </span>
+            {isUpToDate ? (
+              <>
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                <span>Up to Date</span>
+              </>
+            ) : (
+              <>
+                <ArrowDownToLine className="h-3.5 w-3.5" />
+                <span>
+                  {downloading
+                    ? pct > 0
+                      ? `Updating ${pct}%`
+                      : "Downloading..."
+                    : hasNewUpdate
+                      ? "Update In-App"
+                      : "No Update"}
+                </span>
+              </>
+            )}
           </Button>
         </div>
 
@@ -313,19 +361,21 @@ export function AppUpdaterCard({
           </Button>
         )}
 
-        <button
-          type="button"
-          disabled={backingUpAndUpdating || downloading}
-          onClick={() => void handleBackupThenUpdate()}
-          className="flex w-full items-center justify-center gap-1.5 rounded-[12px] border border-border bg-secondary/45 px-3 py-2 text-[11px] font-medium text-foreground transition-colors hover:bg-secondary disabled:opacity-50"
-        >
-          <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-          <span>
-            {backingUpAndUpdating
-              ? "Saving backup first..."
-              : "Backup Vault + Update In-App"}
-          </span>
-        </button>
+        {hasNewUpdate && (
+          <button
+            type="button"
+            disabled={backingUpAndUpdating || downloading}
+            onClick={() => void handleBackupThenUpdate()}
+            className="flex w-full items-center justify-center gap-1.5 rounded-[12px] border border-border bg-secondary/45 px-3 py-2 text-[11px] font-medium text-foreground transition-colors hover:bg-secondary disabled:opacity-50"
+          >
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+            <span>
+              {backingUpAndUpdating
+                ? "Saving backup first..."
+                : "Backup Vault + Update In-App"}
+            </span>
+          </button>
+        )}
       </CardContent>
     </Card>
   );
