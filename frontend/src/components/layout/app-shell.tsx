@@ -67,7 +67,6 @@ const PAGE_TITLES: Record<string, string> = {
   "/finances": "Safe-Spend Audit",
   "/ai": "Balancio AI",
   "/settings": "Profile",
-  "/auth": "Vault & Account",
 };
 
 const ShellDrawerContext = React.createContext<{
@@ -85,18 +84,11 @@ export function useMobileShell() {
 /** True when a persistent AppShell is already mounted higher in the tree. */
 const ShellMountedContext = React.createContext(false);
 
-/** Routes that render without the mobile app frame. */
-const SHELL_EXCLUDED_PREFIXES = ["/auth/callback", "/offline"];
-
 /**
  * Mounted once in the root layout so the phone frame, bottom nav, modals and
  * drawer persist across navigations instead of remounting on every tab tap.
  */
 export function PersistentShell({ children }: { children: React.ReactNode }) {
-  const pathname = usePathname();
-  if (SHELL_EXCLUDED_PREFIXES.some((p) => pathname.startsWith(p))) {
-    return <>{children}</>;
-  }
   return <AppShellFrame>{children}</AppShellFrame>;
 }
 
@@ -189,10 +181,7 @@ function AppShellFrame({ children }: { children: React.ReactNode }) {
   const isDemo = Boolean(profile?.demo_mode_enabled);
   const isFullHeightPage = pathname.startsWith("/ai");
   const isCustomHeaderPage =
-    pathname === "/" ||
-    pathname.startsWith("/analytics") ||
-    pathname.startsWith("/reports") ||
-    isFullHeightPage;
+    pathname === "/" || pathname.startsWith("/analytics") || isFullHeightPage;
 
   const resolvedTitle =
     Object.entries(PAGE_TITLES).find(([prefix]) =>

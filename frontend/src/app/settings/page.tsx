@@ -1,14 +1,13 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
-import { Bot, Download, Lock, LogOut, RefreshCw, RotateCcw } from "lucide-react";
+import { Bot, Download, RefreshCw, RotateCcw } from "lucide-react";
 import { useTheme } from "next-themes";
 import { useFinance } from "@/components/finance/finance-provider";
 import { AppShell } from "@/components/layout/app-shell";
-import { AppUpdaterCard } from "@/components/pwa/app-updater-card";
-import { InstallAppCard } from "@/components/pwa/install-app-card";
+import { AppUpdaterCard } from "@/components/settings/app-updater-card";
 import { QuantumSecurityCard } from "@/components/security/quantum-security-card";
+import { VaultKeysCard } from "@/components/settings/vault-keys-card";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -21,10 +20,6 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
-import {
-  createBrowserSupabaseClient,
-  isSupabasePublicConfigured,
-} from "@/lib/supabase/client";
 import type { AIStatus } from "@/lib/types";
 
 const CURRENCIES = [
@@ -50,29 +45,13 @@ export default function SettingsPage() {
     "dark",
   );
   const [aiStatus, setAiStatus] = React.useState<AIStatus | null>(null);
-  const [authEmail, setAuthEmail] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState(false);
   const [savedNotice, setSavedNotice] = React.useState<string | null>(null);
   const [updateCheckClicks, setUpdateCheckClicks] = React.useState(0);
-  const supabaseReady = isSupabasePublicConfigured();
 
   React.useEffect(() => {
     void api.getAiStatus().then(setAiStatus).catch(() => {});
-    const sb = createBrowserSupabaseClient();
-    if (sb) {
-      void sb.auth.getUser().then(({ data }) => {
-        setAuthEmail(data.user?.email ?? null);
-      });
-    }
   }, []);
-
-  async function handleSignOut() {
-    const sb = createBrowserSupabaseClient();
-    if (!sb) return;
-    await sb.auth.signOut();
-    setAuthEmail(null);
-    notifyDataMutated();
-  }
 
   React.useEffect(() => {
     if (!profile) return;
@@ -338,7 +317,7 @@ export default function SettingsPage() {
 
           <div className="space-y-4">
             {/* On-Phone Vault, AI Keys & Backup */}
-            <InstallAppCard
+            <VaultKeysCard
               onKeysUpdated={() => {
                 void api.getAiStatus().then(setAiStatus).catch(() => {});
               }}
@@ -381,7 +360,7 @@ export default function SettingsPage() {
                 )}
                 <p className="rounded-md border border-border bg-background/50 p-2.5 text-[11px] leading-relaxed text-muted-foreground">
                   {aiStatus?.message ||
-                    "Configure comma-separated GEMINI_API_KEYS in backend .env for automatic multi-key failover. API keys stay strictly on the server."}
+                    "Add free Gemini API keys above for smarter answers. Without keys, the offline engine still answers from your ledger."}
                 </p>
               </CardContent>
             </Card>
@@ -391,7 +370,7 @@ export default function SettingsPage() {
               <CardHeader>
                 <CardTitle>Demo Mode &amp; Data Export</CardTitle>
                 <CardDescription>
-                  Demo records are isolated from your real ledger via is_demo.
+                  Demo records are kept separate from your real ledger.
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
@@ -430,49 +409,6 @@ export default function SettingsPage() {
                     <Download className="h-3.5 w-3.5 text-highlight" />
                     Download Complete Ledger CSV
                   </Button>
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* Account & Authentication */}
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-sm">
-                  <Lock className="h-4 w-4 text-highlight" />
-                  <span>Account &amp; Authentication</span>
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-3 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="text-muted-foreground">Mode</span>
-                  <Badge variant={supabaseReady ? "default" : "outline"}>
-                    {supabaseReady ? "Supabase Cloud Auth" : "Private Local Mode"}
-                  </Badge>
-                </div>
-                {supabaseReady && authEmail && (
-                  <div className="flex items-center justify-between">
-                    <span className="text-muted-foreground">Signed In</span>
-                    <span className="font-mono">{authEmail}</span>
-                  </div>
-                )}
-                <div className="flex flex-wrap gap-2 pt-1">
-                  {supabaseReady && authEmail ? (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="gap-1.5"
-                      onClick={() => void handleSignOut()}
-                    >
-                      <LogOut className="h-3.5 w-3.5" />
-                      Sign Out
-                    </Button>
-                  ) : (
-                    <Link href="/auth">
-                      <Button variant="outline" size="sm">
-                        {supabaseReady ? "Sign In / Create Account" : "Auth & Local Status"}
-                      </Button>
-                    </Link>
-                  )}
                 </div>
               </CardContent>
             </Card>

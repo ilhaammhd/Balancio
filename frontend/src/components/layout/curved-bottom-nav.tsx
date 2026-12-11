@@ -70,14 +70,8 @@ export function CurvedBottomNav({
   const activeIndex = React.useMemo(() => {
     if (txModalOpen) return 2;
     if (aiOpen || pathname.startsWith("/ai")) return 3;
-    if (pathname.startsWith("/settings") || pathname.startsWith("/auth")) {
-      return 4;
-    }
-    if (
-      pathname.startsWith("/analytics") ||
-      pathname.startsWith("/reports") ||
-      pathname.startsWith("/budgets")
-    ) {
+    if (pathname.startsWith("/settings")) return 4;
+    if (pathname.startsWith("/analytics") || pathname.startsWith("/budgets")) {
       return 1;
     }
     return 0;

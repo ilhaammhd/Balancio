@@ -880,6 +880,7 @@ function buildActiveSnapshot(vault: OnDeviceVault, month?: string) {
     peerDebts,
     wallets,
     walletTransfers,
+    walletRollup,
     periodMonthStr: month,
   });
   return {
@@ -1012,11 +1013,6 @@ function validateBackup(parsed: unknown): OnDeviceVault {
 }
 
 export const onDeviceDb = {
-  getProfile(): Profile {
-    const vault = loadVault();
-    return activeProfileView(vault);
-  },
-
   updateProfile(payload: Partial<Profile>): Profile {
     const vault = loadVault();
     const p = vault.profile;
@@ -1485,17 +1481,6 @@ export const onDeviceDb = {
     const vault = loadVault();
     vault.commitments = vault.commitments.filter((c) => c.id !== id);
     saveVault(vault);
-  },
-
-  listBudgets(month?: string): Budget[] {
-    const vault = loadVault();
-    const isDemo = vault.profile.demo_mode_enabled;
-    let items = vault.budgets.filter((b) => b.is_demo === isDemo);
-    if (month) {
-      const pm = month.slice(0, 7);
-      items = items.filter((b) => b.period_month.slice(0, 7) === pm);
-    }
-    return [...items];
   },
 
   createBudget(payload: {
@@ -2191,22 +2176,6 @@ export const onDeviceDb = {
         return cachedPlan;
       },
     };
-  },
-
-  /** Dashboard + spend/invest plan from a single snapshot computation. */
-  getDashboardWithPlan(
-    month?: string,
-    aiConfigured = false,
-  ): { dash: DashboardData; plan: SmartFinancialPlan } {
-    const { dash, built } = buildDashboard(loadVault(), month, aiConfigured);
-    const plan = generateSpendingAndInvestmentPlan({
-      profile: built.profile,
-      snapshot: built.snapshot,
-      transactions: built.txs,
-      commitments: built.commitments,
-      budgets: built.budgets,
-    });
-    return { dash, plan };
   },
 
   getReports(months = 6): ReportsData {

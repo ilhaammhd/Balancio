@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import { FinanceProvider } from "@/components/finance/finance-provider";
 import { PersistentShell } from "@/components/layout/app-shell";
-import { PwaProvider } from "@/components/pwa/pwa-provider";
+import { NativeAppProvider } from "@/components/native/native-app-provider";
 import { ThemeProvider } from "@/components/theme-provider";
 import "./globals.css";
 
@@ -32,31 +32,9 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   applicationName: "Balancio",
   title: "Balancio — Personal AI Accountant",
-  description:
-    "Apple-inspired Liquid Glass personal finance assistant for salary, expenses, commitments, analytics, and AI guidance.",
-  appleWebApp: {
-    capable: true,
-    statusBarStyle: "black-translucent",
-    title: "Balancio",
-  },
-  formatDetection: {
-    telephone: false,
-  },
-  icons: {
-    icon: [
-      { url: "/icons/favicon.png?v=2", sizes: "64x64", type: "image/png" },
-      { url: "/icons/icon-192.png?v=2", sizes: "192x192", type: "image/png" },
-      { url: "/icons/icon-512.png?v=2", sizes: "512x512", type: "image/png" },
-    ],
-    shortcut: ["/icons/favicon.png?v=2"],
-    apple: [
-      {
-        url: "/icons/apple-touch-icon.png?v=2",
-        sizes: "180x180",
-        type: "image/png",
-      },
-    ],
-  },
+  description: "Private on-phone personal finance app with AI guidance.",
+  formatDetection: { telephone: false },
+  icons: { icon: [{ url: "/icons/favicon.png", type: "image/png" }] },
 };
 
 export default function RootLayout({
@@ -78,11 +56,11 @@ export default function RootLayout({
           enableSystem={false}
           disableTransitionOnChange
         >
-          <PwaProvider>
+          <NativeAppProvider>
             <FinanceProvider>
               <PersistentShell>{children}</PersistentShell>
             </FinanceProvider>
-          </PwaProvider>
+          </NativeAppProvider>
         </ThemeProvider>
       </body>
     </html>

@@ -360,6 +360,8 @@ export function calculateFinancialSnapshot(params: {
   peerDebts?: PeerDebt[];
   wallets?: WalletAccount[];
   walletTransfers?: WalletTransfer[];
+  /** Pass a rollup already computed by the caller to avoid recomputing it. */
+  walletRollup?: ReturnType<typeof computeWalletSummaries>;
   asOfDate?: string;
   periodMonthStr?: string;
 }): FinancialSnapshot {
@@ -764,7 +766,8 @@ export function calculateFinancialSnapshot(params: {
   }
 
   const walletRollup =
-    wallets.length > 0
+    params.walletRollup ??
+    (wallets.length > 0
       ? computeWalletSummaries({
           profile,
           wallets,
@@ -774,7 +777,7 @@ export function calculateFinancialSnapshot(params: {
           asOfDate: today,
           periodMonthStr: params.periodMonthStr,
         })
-      : null;
+      : null);
 
   return {
     as_of_date: today,
